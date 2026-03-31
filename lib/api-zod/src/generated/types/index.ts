@@ -7,3 +7,5 @@
  */
 
 export * from "./healthStatus";
+export * from "./kbStatus";
+export * from "./kbStatusStatus";

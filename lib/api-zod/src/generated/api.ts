@@ -14,3 +14,16 @@ import * as zod from "zod";
 export const HealthCheckResponse = zod.object({
   status: zod.string(),
 });
+
+/**
+ * Returns ingestion statistics for the knowledge base
+ * @summary Knowledge base status
+ */
+export const GetKbStatusResponse = zod.object({
+  documentCount: zod.number(),
+  chunkCount: zod.number(),
+  graphNodeCount: zod.number(),
+  graphEdgeCount: zod.number(),
+  lastCrawledAt: zod.coerce.date().nullable(),
+  status: zod.enum(["ready", "empty"]),
+});

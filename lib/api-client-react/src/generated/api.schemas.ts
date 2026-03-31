@@ -8,3 +8,20 @@
 export interface HealthStatus {
   status: string;
 }
+
+export type KbStatusStatus =
+  (typeof KbStatusStatus)[keyof typeof KbStatusStatus];
+
+export const KbStatusStatus = {
+  ready: "ready",
+  empty: "empty",
+} as const;
+
+export interface KbStatus {
+  documentCount: number;
+  chunkCount: number;
+  graphNodeCount: number;
+  graphEdgeCount: number;
+  lastCrawledAt: string | null;
+  status: KbStatusStatus;
+}

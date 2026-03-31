@@ -5,10 +5,21 @@
   "type": "module",
   "scripts": {
     "hello": "tsx ./src/hello.ts",
+    "ingest": "tsx ./src/ingest.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@workspace/db": "workspace:*",
+    "@workspace/integrations-anthropic-ai": "workspace:*",
+    "axios": "^1.7.9",
+    "cheerio": "^1.0.0",
+    "drizzle-orm": "catalog:",
+    "pdf-parse": "^1.1.1",
+    "@xenova/transformers": "^2.17.2"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/pdf-parse": "^1.1.4",
     "tsx": "catalog:"
   }
 }

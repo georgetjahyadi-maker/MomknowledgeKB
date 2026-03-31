@@ -91,6 +91,29 @@ Generated Zod schemas from the OpenAPI spec (e.g. `HealthCheckResponse`). Used b
 
 Generated React Query hooks and fetch client from the OpenAPI spec (e.g. `useHealthCheck`, `healthCheck`).
 
+### `lib/integrations-anthropic-ai` (`@workspace/integrations-anthropic-ai`)
+
+Anthropic AI integration via Replit AI Integrations proxy. Exports `anthropic` client (using `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` + `AI_INTEGRATIONS_ANTHROPIC_API_KEY` env vars, auto-set by Replit). Also exports `batchProcess` / `batchProcessWithSSE` for rate-limited batch processing.
+
 ### `scripts` (`@workspace/scripts`)
 
 Utility scripts package. Each script is a `.ts` file in `src/` with a corresponding npm script in `package.json`. Run scripts via `pnpm --filter @workspace/scripts run <script>`. Scripts can import any workspace package (e.g., `@workspace/db`) by adding it as a dependency in `scripts/package.json`.
+
+#### GraphRAG Ingestion Pipeline
+
+Run with: `pnpm --filter @workspace/scripts run ingest`
+
+- `src/crawl.ts` — BFS web crawler: starts at `https://www.mom.gov.sg/employment-practices`, follows links up to MAX_DEPTH=4, handles both HTML pages and PDFs (saves raw bytes for extraction), 1s delay between requests
+- `src/pdf-extractor.ts` — Extracts text from PDF buffers using `pdf-parse`
+- `src/chunker.ts` — Splits text into ~400-word chunks with 80-word overlap for context continuity
+- `src/embedder.ts` — Generates 384-dim embeddings using `@xenova/transformers` (Xenova/all-MiniLM-L6-v2, runs locally, no external API)
+- `src/entity-extractor.ts` — Calls Claude Haiku via Anthropic integration to extract entities (Topic, Policy, PassType, Requirement, Sector) and relationships (APPLIES_TO, REQUIRES, EXEMPTS, SUPERSEDES, LINKED_TO, PART_OF) from text
+- `src/ingest.ts` — Orchestrates the full pipeline: crawl → deduplicate (SHA-256 content_hash) → chunk → embed → extract entities → persist to PostgreSQL
+
+#### GraphRAG Database Schema (`lib/db/src/schema/`)
+
+- `kb_documents` — Crawled pages/PDFs: url, title, content_hash, content_type, raw_text
+- `kb_chunks` — Text chunks with `embedding vector(384)` for pgvector similarity search + `search_vector tsvector` for BM25 full-text search
+- `kb_graph_nodes` — Knowledge graph entities with type, name, description
+- `kb_graph_edges` — Entity relationships (subject → predicate → object) with confidence scores
+- `kb_chunk_entities` — Many-to-many link between chunks and graph nodes

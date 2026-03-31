@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: kb
+    description: Knowledge base operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /kb/status:
+    get:
+      operationId: getKbStatus
+      tags: [kb]
+      summary: Knowledge base status
+      description: Returns ingestion statistics for the knowledge base
+      responses:
+        "200":
+          description: Knowledge base status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KbStatus"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +51,28 @@ components:
       required:
         - status
 
+    KbStatus:
+      type: object
+      properties:
+        documentCount:
+          type: integer
+        chunkCount:
+          type: integer
+        graphNodeCount:
+          type: integer
+        graphEdgeCount:
+          type: integer
+        lastCrawledAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [ready, empty]
+      required:
+        - documentCount
+        - chunkCount
+        - graphNodeCount
+        - graphEdgeCount
+        - lastCrawledAt
+        - status
