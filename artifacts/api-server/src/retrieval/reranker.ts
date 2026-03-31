@@ -65,11 +65,11 @@ export function rerank(
     }
   }
 
-  const graphRank = 1;
   for (const r of graphResults) {
+    const graphBonus = rrfScore(1) * r.graphWeight;
     const existing = scoreMap.get(r.id);
     if (existing) {
-      existing.graphBonus = rrfScore(graphRank);
+      existing.graphBonus = graphBonus;
       existing.isGraphExpanded = true;
     } else {
       scoreMap.set(r.id, {
@@ -80,7 +80,7 @@ export function rerank(
         sectionHeading: r.sectionHeading,
         rrfKeyword: 0,
         rrfVector: 0,
-        graphBonus: rrfScore(graphRank),
+        graphBonus,
         isGraphExpanded: true,
       });
     }

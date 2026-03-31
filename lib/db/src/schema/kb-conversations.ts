@@ -3,6 +3,13 @@ import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
+export interface MessageSource {
+  url: string;
+  excerpt: string;
+  score: number;
+  sectionHeading?: string | null;
+}
+
 export const kbConversationsTable = pgTable("kb_conversations", {
   id: text("id").primaryKey().default(sql`gen_random_uuid()`),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -16,7 +23,7 @@ export const kbMessagesTable = pgTable("kb_messages", {
     .references(() => kbConversationsTable.id, { onDelete: "cascade" }),
   role: text("role").notNull(),
   content: text("content").notNull(),
-  sources: jsonb("sources"),
+  sources: jsonb("sources").$type<MessageSource[]>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("kb_messages_conversation_id_idx").on(table.conversationId),

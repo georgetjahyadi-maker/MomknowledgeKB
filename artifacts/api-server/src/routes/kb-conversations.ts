@@ -4,6 +4,7 @@ import { db } from "@workspace/db";
 import {
   kbConversationsTable,
   kbMessagesTable,
+  type MessageSource,
 } from "@workspace/db";
 import { eq, asc, sql, desc } from "drizzle-orm";
 import {
@@ -147,7 +148,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
       conversationId: id,
       role: "assistant",
       content: fullAnswer,
-      sources: sources as unknown as Record<string, unknown>[],
+      sources: sources as MessageSource[],
     });
 
     await db

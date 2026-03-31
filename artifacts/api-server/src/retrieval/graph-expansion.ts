@@ -1,6 +1,6 @@
 import { db } from "@workspace/db";
 import { kbChunksTable, kbChunkEntitiesTable, kbGraphEdgesTable } from "@workspace/db";
-import { inArray, notInArray, isNotNull } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 
 export interface GraphExpandedChunk {
   id: number;
@@ -8,6 +8,7 @@ export interface GraphExpandedChunk {
   url: string;
   content: string;
   sectionHeading: string | null;
+  graphWeight: number;
 }
 
 export async function graphExpand(
@@ -30,6 +31,7 @@ export async function graphExpand(
     .select({
       fromNodeId: kbGraphEdgesTable.fromNodeId,
       toNodeId: kbGraphEdgesTable.toNodeId,
+      weight: kbGraphEdgesTable.weight,
     })
     .from(kbGraphEdgesTable)
     .where(inArray(kbGraphEdgesTable.fromNodeId, seedNodeIds));
@@ -40,14 +42,30 @@ export async function graphExpand(
 
   if (relatedNodeIds.length === 0) return [];
 
+  const edgeWeightByNode = new Map<number, number>();
+  for (const edge of edges) {
+    const existing = edgeWeightByNode.get(edge.toNodeId) ?? 0;
+    edgeWeightByNode.set(edge.toNodeId, Math.max(existing, edge.weight));
+  }
+
   const allExclude = [...new Set([...excludeChunkIds, ...seedChunkIds])];
 
   const expandedLinks = await db
-    .select({ chunkId: kbChunkEntitiesTable.chunkId })
+    .select({
+      chunkId: kbChunkEntitiesTable.chunkId,
+      nodeId: kbChunkEntitiesTable.nodeId,
+    })
     .from(kbChunkEntitiesTable)
     .where(inArray(kbChunkEntitiesTable.nodeId, relatedNodeIds));
 
-  const expandedChunkIds = [...new Set(expandedLinks.map((e) => e.chunkId))].filter(
+  const chunkWeightMap = new Map<number, number>();
+  for (const link of expandedLinks) {
+    const w = edgeWeightByNode.get(link.nodeId) ?? 1.0;
+    const existing = chunkWeightMap.get(link.chunkId) ?? 0;
+    chunkWeightMap.set(link.chunkId, Math.max(existing, w));
+  }
+
+  const expandedChunkIds = [...chunkWeightMap.keys()].filter(
     (id) => !allExclude.includes(id)
   );
 
@@ -70,5 +88,6 @@ export async function graphExpand(
     url: c.url ?? "",
     content: c.content,
     sectionHeading: c.sectionHeading,
+    graphWeight: chunkWeightMap.get(c.id) ?? 1.0,
   }));
 }
