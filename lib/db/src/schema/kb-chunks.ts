@@ -1,8 +1,13 @@
-import { pgTable, serial, text, timestamp, integer, real, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, integer, real, index, customType } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { kbDocumentsTable } from "./kb-documents";
-import { sql } from "drizzle-orm";
+
+const tsvector = customType<{ data: string; driverData: string }>({
+  dataType() {
+    return "tsvector";
+  },
+});
 
 export const kbChunksTable = pgTable("kb_chunks", {
   id: serial("id").primaryKey(),
@@ -14,10 +19,11 @@ export const kbChunksTable = pgTable("kb_chunks", {
   chunkIndex: integer("chunk_index").notNull(),
   sectionHeading: text("section_heading"),
   url: text("url"),
-  tsVector: text("ts_vector"),
+  searchVector: tsvector("search_vector"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("kb_chunks_document_id_idx").on(table.documentId),
+  index("kb_chunks_search_vector_gin_idx").using("gin", table.searchVector),
 ]);
 
 export const insertKbChunkSchema = createInsertSchema(kbChunksTable).omit({

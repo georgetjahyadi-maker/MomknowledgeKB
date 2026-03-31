@@ -5,8 +5,11 @@ export interface TextChunk {
   sectionHeading?: string;
 }
 
-const TARGET_WORDS = 300;
-const OVERLAP_WORDS = 60;
+// Token-to-word conversion: English averages ~1.3 tokens per word (WordPiece tokenizer).
+// Target: 400 tokens ÷ 1.3 ≈ 307 words → rounded to 300 for clean boundary preference.
+// Overlap: 80 tokens ÷ 1.3 ≈ 62 words → rounded to 60 for paragraph-boundary alignment.
+const TARGET_WORDS = 300;  // ≈ 390 tokens
+const OVERLAP_WORDS = 60;  // ≈ 78 tokens
 const MIN_CHUNK_WORDS = 20;
 
 function countWords(text: string): number {

@@ -30,17 +30,26 @@ interface UpsertedDoc {
   isNew: boolean;
 }
 
+function parseLastCrawledAt(httpLastModified?: string): Date {
+  if (httpLastModified) {
+    const parsed = new Date(httpLastModified);
+    if (!isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+}
+
 async function upsertDocument(
   url: string,
   title: string,
   content: string,
   type: string,
-  lastCrawledAt: Date,
+  httpLastModified?: string,
   pageCount?: number
 ): Promise<{ id: number; isNew: boolean } | null> {
   if (!content || content.trim().length < 100) return null;
 
   const contentHash = hashContent(content);
+  const lastCrawledAt = parseLastCrawledAt(httpLastModified);
 
   const existing = await db
     .select({ id: kbDocumentsTable.id, contentHash: kbDocumentsTable.contentHash })
@@ -96,6 +105,7 @@ async function processChunks(documentId: number, content: string, url: string): 
         chunkIndex: chunk.chunkIndex,
         sectionHeading: chunk.sectionHeading ?? null,
         url,
+        searchVector: sql`to_tsvector('english', ${chunk.content})` as unknown as string,
       })
       .returning({ id: kbChunksTable.id });
     chunkIds.push(inserted.id);
@@ -225,7 +235,7 @@ async function main() {
     const pdfUrls = await crawlPages(
       async (page) => {
         totalDocsCrawled++;
-        const result = await upsertDocument(page.url, page.title, page.content, "page", new Date());
+        const result = await upsertDocument(page.url, page.title, page.content, "page", page.lastModified);
         if (!result) return;
         if (result.isNew) {
           upsertedDocs.push({ id: result.id, content: page.content, url: page.url, isNew: true });
@@ -256,7 +266,7 @@ async function main() {
       if (!extracted) continue;
 
       const pdfTitle = pdfUrl.split("/").pop()?.replace(".pdf", "") ?? "PDF Document";
-      const result = await upsertDocument(pdfUrl, pdfTitle, extracted.text, "pdf", new Date(), extracted.pageCount);
+      const result = await upsertDocument(pdfUrl, pdfTitle, extracted.text, "pdf", undefined, extracted.pageCount);
       if (!result) continue;
 
       if (result.isNew) {
