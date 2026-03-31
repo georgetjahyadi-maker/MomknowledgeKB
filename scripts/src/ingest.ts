@@ -8,7 +8,7 @@ import {
   kbChunkEntitiesTable,
   kbIngestionRunsTable,
 } from "@workspace/db";
-import { eq, inArray, sql, and } from "drizzle-orm";
+import { eq, inArray, sql, and, isNull } from "drizzle-orm";
 import { crawlPages, downloadPdf } from "./crawl.js";
 import { extractPdfText } from "./pdf-extractor.js";
 import { chunkText } from "./chunker.js";
@@ -277,7 +277,28 @@ async function main() {
     }
 
     const newDocs = upsertedDocs.filter((d) => d.isNew);
-    console.log(`\nTotal new/updated documents: ${newDocs.length}`);
+
+    // Also pick up any saved documents that were never chunked (e.g. from an interrupted run)
+    const unchunkedDocs = await db
+      .selectDistinct({
+        id: kbDocumentsTable.id,
+        content: kbDocumentsTable.rawContent,
+        url: kbDocumentsTable.url,
+      })
+      .from(kbDocumentsTable)
+      .leftJoin(kbChunksTable, eq(kbChunksTable.documentId, kbDocumentsTable.id))
+      .where(isNull(kbChunksTable.id));
+
+    const unchunkedNew = unchunkedDocs
+      .filter((d) => d.content && !newDocs.find((nd) => nd.id === d.id))
+      .map((d) => ({ id: d.id, content: d.content!, url: d.url!, isNew: true }));
+
+    if (unchunkedNew.length > 0) {
+      console.log(`\nFound ${unchunkedNew.length} previously-saved documents with no chunks — will process them.`);
+      newDocs.push(...unchunkedNew);
+    }
+
+    console.log(`\nTotal documents to process: ${newDocs.length}`);
 
     if (newDocs.length === 0) {
       await db

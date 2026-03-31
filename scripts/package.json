@@ -6,6 +6,8 @@
   "scripts": {
     "hello": "tsx ./src/hello.ts",
     "ingest": "tsx ./src/ingest.ts",
+    "process-chunks": "tsx ./src/process-chunks.ts",
+    "extract-entities": "tsx ./src/extract-entities.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
