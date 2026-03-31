@@ -24,6 +24,6 @@ export const GetKbStatusResponse = zod.object({
   chunkCount: zod.number(),
   graphNodeCount: zod.number(),
   graphEdgeCount: zod.number(),
-  lastCrawledAt: zod.coerce.date().nullable(),
-  status: zod.enum(["ready", "empty"]),
+  lastIngestedAt: zod.coerce.date().nullable(),
+  status: zod.enum(["ready", "empty", "ingesting"]),
 });

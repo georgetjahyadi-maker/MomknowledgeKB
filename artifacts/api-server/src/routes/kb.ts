@@ -5,8 +5,9 @@ import {
   kbChunksTable,
   kbGraphNodesTable,
   kbGraphEdgesTable,
+  kbIngestionRunsTable,
 } from "@workspace/db";
-import { sql, max } from "drizzle-orm";
+import { sql, max, desc, eq } from "drizzle-orm";
 
 const router: IRouter = Router();
 
@@ -28,17 +29,38 @@ router.get("/kb/status", async (req, res) => {
       .select({ count: sql<number>`count(*)::int` })
       .from(kbGraphEdgesTable);
 
-    const [lastCrawledResult] = await db
-      .select({ lastCrawledAt: max(kbDocumentsTable.lastCrawledAt) })
-      .from(kbDocumentsTable);
+    const [lastRun] = await db
+      .select({
+        completedAt: kbIngestionRunsTable.completedAt,
+        status: kbIngestionRunsTable.status,
+      })
+      .from(kbIngestionRunsTable)
+      .where(eq(kbIngestionRunsTable.status, "completed"))
+      .orderBy(desc(kbIngestionRunsTable.completedAt))
+      .limit(1);
+
+    const [runningRun] = await db
+      .select({ id: kbIngestionRunsTable.id })
+      .from(kbIngestionRunsTable)
+      .where(eq(kbIngestionRunsTable.status, "running"))
+      .limit(1);
+
+    let status: string;
+    if (runningRun) {
+      status = "ingesting";
+    } else if (docResult.count > 0) {
+      status = "ready";
+    } else {
+      status = "empty";
+    }
 
     res.json({
       documentCount: docResult.count,
       chunkCount: chunkResult.count,
       graphNodeCount: nodeResult.count,
       graphEdgeCount: edgeResult.count,
-      lastCrawledAt: lastCrawledResult.lastCrawledAt ?? null,
-      status: docResult.count > 0 ? "ready" : "empty",
+      lastIngestedAt: lastRun?.completedAt ?? null,
+      status,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to get KB status");

@@ -15,6 +15,7 @@ export type KbStatusStatus =
 export const KbStatusStatus = {
   ready: "ready",
   empty: "empty",
+  ingesting: "ingesting",
 } as const;
 
 export interface KbStatus {
@@ -22,6 +23,6 @@ export interface KbStatus {
   chunkCount: number;
   graphNodeCount: number;
   graphEdgeCount: number;
-  lastCrawledAt: string | null;
+  lastIngestedAt: string | null;
   status: KbStatusStatus;
 }

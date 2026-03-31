@@ -12,4 +12,5 @@ export type KbStatusStatus =
 export const KbStatusStatus = {
   ready: "ready",
   empty: "empty",
+  ingesting: "ingesting",
 } as const;

@@ -2,6 +2,7 @@ import { pgTable, serial, text, timestamp, integer, real, primaryKey, index } fr
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { kbChunksTable } from "./kb-chunks";
+import { kbDocumentsTable } from "./kb-documents";
 
 export const kbGraphNodesTable = pgTable("kb_graph_nodes", {
   id: serial("id").primaryKey(),
@@ -23,10 +24,13 @@ export const kbGraphEdgesTable = pgTable("kb_graph_edges", {
     .references(() => kbGraphNodesTable.id, { onDelete: "cascade" }),
   relationship: text("relationship").notNull(),
   weight: real("weight").notNull().default(1.0),
+  sourceDocumentId: integer("source_document_id")
+    .references(() => kbDocumentsTable.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("kb_graph_edges_from_idx").on(table.fromNodeId),
   index("kb_graph_edges_to_idx").on(table.toNodeId),
+  index("kb_graph_edges_source_doc_idx").on(table.sourceDocumentId),
 ]);
 
 export const kbChunkEntitiesTable = pgTable("kb_chunk_entities", {

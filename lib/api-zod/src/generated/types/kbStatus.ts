@@ -12,6 +12,6 @@ export interface KbStatus {
   chunkCount: number;
   graphNodeCount: number;
   graphEdgeCount: number;
-  lastCrawledAt: Date | null;
+  lastIngestedAt: Date | null;
   status: KbStatusStatus;
 }

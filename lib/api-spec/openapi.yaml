@@ -62,17 +62,17 @@ components:
           type: integer
         graphEdgeCount:
           type: integer
-        lastCrawledAt:
+        lastIngestedAt:
           type: string
           format: date-time
           nullable: true
         status:
           type: string
-          enum: [ready, empty]
+          enum: [ready, empty, ingesting]
       required:
         - documentCount
         - chunkCount
         - graphNodeCount
         - graphEdgeCount
-        - lastCrawledAt
+        - lastIngestedAt
         - status
