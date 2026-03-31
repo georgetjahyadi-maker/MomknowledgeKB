@@ -137,8 +137,10 @@ Run with: `pnpm --filter @workspace/scripts run ingest`
 - `GET /api/kb/conversations/:id/messages` — Fetch conversation history
 - `POST /api/kb/conversations/:id/messages` — `{ message }` → SSE stream of `{type:delta|done|error}` events
 
-#### Important: @xenova/transformers Patch
+#### Important: sharp native binary setup
 
-`@xenova/transformers` v2.17.2 requires `sharp` for image processing but throws at module initialization when no image library is available. Since we only need text embedding, we apply a pnpm patch (`patches/@xenova__transformers@2.17.2.patch`) that replaces the `throw` with a no-op stub. This patch is auto-applied on `pnpm install`.
+`@xenova/transformers` v2.17.2 requires `sharp` for image processing. sharp requires a prebuilt native binary downloaded via `node install/libvips.js`. The root `package.json` includes `"pnpm": { "onlyBuiltDependencies": ["sharp"] }` to ensure pnpm runs sharp's install script on fresh installs.
 
-The `artifacts/api-server/sharp-stub/` directory provides a minimal `null`-exporting CJS stub that satisfies the `import sharp from 'sharp'` statement.
+A pnpm patch (`patches/@xenova__transformers@2.17.2.patch`) is also applied to `image.js` to gracefully fall back (`loadImageFunction = null`) when no image library is available, preventing hard startup failures. This is a safety net only — sharp native binary is expected to be available.
+
+The `artifacts/api-server/sharp-stub/` directory is a minimal CJS stub (kept for reference) but the symlink is now set to the real `sharp@0.32.6` package.

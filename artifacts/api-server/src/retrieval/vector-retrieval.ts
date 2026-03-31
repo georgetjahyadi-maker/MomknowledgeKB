@@ -1,6 +1,5 @@
 import { db } from "@workspace/db";
-import { kbChunksTable } from "@workspace/db";
-import { isNotNull } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 export interface VectorResult {
   id: number;
@@ -12,44 +11,34 @@ export interface VectorResult {
   rank: number;
 }
 
-function cosineSimilarity(a: number[], b: number[]): number {
-  if (a.length !== b.length || a.length === 0) return 0;
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
-  }
-  const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  return denom === 0 ? 0 : dot / denom;
-}
-
 export async function vectorSearch(queryEmbedding: number[], topK = 20): Promise<VectorResult[]> {
-  const chunks = await db
-    .select({
-      id: kbChunksTable.id,
-      documentId: kbChunksTable.documentId,
-      url: kbChunksTable.url,
-      content: kbChunksTable.content,
-      sectionHeading: kbChunksTable.sectionHeading,
-      embedding: kbChunksTable.embedding,
-    })
-    .from(kbChunksTable)
-    .where(isNotNull(kbChunksTable.embedding));
+  const queryVectorStr = `[${queryEmbedding.join(",")}]`;
 
-  const scored = chunks
-    .map((c) => ({
-      id: c.id,
-      documentId: c.documentId,
-      url: c.url ?? "",
-      content: c.content,
-      sectionHeading: c.sectionHeading,
-      vectorScore: cosineSimilarity(queryEmbedding, c.embedding as number[]),
-    }))
-    .sort((a, b) => b.vectorScore - a.vectorScore)
-    .slice(0, topK);
+  const rows = await db.execute<{
+    id: number;
+    document_id: number;
+    url: string | null;
+    content: string;
+    section_heading: string | null;
+    vector_score: number;
+  }>(
+    sql`
+      SELECT id, document_id, url, content, section_heading,
+        1 - (embedding <=> ${queryVectorStr}::vector) AS vector_score
+      FROM kb_chunks
+      WHERE embedding IS NOT NULL
+      ORDER BY embedding <=> ${queryVectorStr}::vector
+      LIMIT ${topK}
+    `
+  );
 
-  return scored.map((c, idx) => ({ ...c, rank: idx + 1 }));
+  return rows.rows.map((row, idx) => ({
+    id: Number(row.id),
+    documentId: Number(row.document_id),
+    url: row.url ?? "",
+    content: row.content,
+    sectionHeading: row.section_heading,
+    vectorScore: Number(row.vector_score),
+    rank: idx + 1,
+  }));
 }

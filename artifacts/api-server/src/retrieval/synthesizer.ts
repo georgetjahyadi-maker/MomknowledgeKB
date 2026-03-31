@@ -65,7 +65,7 @@ export async function synthesizeAnswer(
   });
 
   const response = await anthropic.messages.create({
-    model: "claude-haiku-4-5",
+    model: "claude-sonnet-4-6",
     max_tokens: 1024,
     system: SYSTEM_PROMPT,
     messages,
@@ -96,7 +96,7 @@ export async function* synthesizeAnswerStream(
   });
 
   const stream = await anthropic.messages.create({
-    model: "claude-haiku-4-5",
+    model: "claude-sonnet-4-6",
     max_tokens: 1024,
     system: SYSTEM_PROMPT,
     messages,

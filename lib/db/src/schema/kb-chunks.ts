@@ -1,4 +1,5 @@
-import { pgTable, serial, text, timestamp, integer, real, index, customType } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, integer, index, customType } from "drizzle-orm/pg-core";
+import { vector } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { kbDocumentsTable } from "./kb-documents";
@@ -15,7 +16,7 @@ export const kbChunksTable = pgTable("kb_chunks", {
     .notNull()
     .references(() => kbDocumentsTable.id, { onDelete: "cascade" }),
   content: text("content").notNull(),
-  embedding: real("embedding").array(),
+  embedding: vector("embedding", { dimensions: 384 }),
   chunkIndex: integer("chunk_index").notNull(),
   sectionHeading: text("section_heading"),
   url: text("url"),
