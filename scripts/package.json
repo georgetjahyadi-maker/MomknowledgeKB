@@ -8,6 +8,7 @@
     "ingest": "tsx ./src/ingest.ts",
     "process-chunks": "tsx ./src/process-chunks.ts",
     "extract-entities": "tsx ./src/extract-entities.ts",
+    "targeted-ingest": "tsx ./src/targeted-ingest.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
