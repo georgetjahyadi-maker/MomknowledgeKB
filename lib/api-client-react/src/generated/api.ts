@@ -17,6 +17,7 @@ import type {
 } from "@tanstack/react-query";
 
 import type {
+  CreateConversationRequest,
   ErrorResponse,
   HealthStatus,
   KbConversation,
@@ -282,11 +283,14 @@ export const getCreateConversationUrl = () => {
 };
 
 export const createConversation = async (
+  createConversationRequest?: CreateConversationRequest,
   options?: RequestInit,
 ): Promise<KbConversation> => {
   return customFetch<KbConversation>(getCreateConversationUrl(), {
     ...options,
     method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createConversationRequest),
   });
 };
 
@@ -297,14 +301,14 @@ export const getCreateConversationMutationOptions = <
   mutation?: UseMutationOptions<
     Awaited<ReturnType<typeof createConversation>>,
     TError,
-    void,
+    { data: BodyType<CreateConversationRequest> },
     TContext
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseMutationOptions<
   Awaited<ReturnType<typeof createConversation>>,
   TError,
-  void,
+  { data: BodyType<CreateConversationRequest> },
   TContext
 > => {
   const mutationKey = ["createConversation"];
@@ -318,9 +322,11 @@ export const getCreateConversationMutationOptions = <
 
   const mutationFn: MutationFunction<
     Awaited<ReturnType<typeof createConversation>>,
-    void
-  > = () => {
-    return createConversation(requestOptions);
+    { data: BodyType<CreateConversationRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createConversation(data, requestOptions);
   };
 
   return { mutationFn, ...mutationOptions };
@@ -329,7 +335,8 @@ export const getCreateConversationMutationOptions = <
 export type CreateConversationMutationResult = NonNullable<
   Awaited<ReturnType<typeof createConversation>>
 >;
-
+export type CreateConversationMutationBody =
+  BodyType<CreateConversationRequest>;
 export type CreateConversationMutationError = ErrorType<unknown>;
 
 /**
@@ -342,14 +349,14 @@ export const useCreateConversation = <
   mutation?: UseMutationOptions<
     Awaited<ReturnType<typeof createConversation>>,
     TError,
-    void,
+    { data: BodyType<CreateConversationRequest> },
     TContext
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseMutationResult<
   Awaited<ReturnType<typeof createConversation>>,
   TError,
-  void,
+  { data: BodyType<CreateConversationRequest> },
   TContext
 > => {
   return useMutation(getCreateConversationMutationOptions(options));

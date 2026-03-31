@@ -52,6 +52,15 @@ export const QueryKbResponse = zod.object({
 });
 
 /**
+ * Creates a new conversation session for multi-turn Q&A
+ * @summary Create a new conversation session
+ */
+export const CreateConversationBody = zod
+  .object({})
+  .passthrough()
+  .describe("Optional empty body for creating a new conversation");
+
+/**
  * @summary Get conversation message history
  */
 export const GetConversationMessagesParams = zod.object({

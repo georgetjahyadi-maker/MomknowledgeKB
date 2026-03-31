@@ -113,7 +113,7 @@ Run with: `pnpm --filter @workspace/scripts run ingest`
 #### GraphRAG Database Schema (`lib/db/src/schema/`)
 
 - `kb_documents` — Crawled pages/PDFs: url, title, content_hash, content_type, raw_text
-- `kb_chunks` — Text chunks with `embedding vector(384)` for pgvector similarity search + `search_vector tsvector` for BM25 full-text search
+- `kb_chunks` — Text chunks with `embedding vector(384)` for pgvector cosine similarity search (DB-side `<=>` operator) + `search_vector tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED` with GIN index for BM25 full-text search
 - `kb_graph_nodes` — Knowledge graph entities with type, name, description
 - `kb_graph_edges` — Entity relationships (subject → predicate → object) with confidence scores
 - `kb_chunk_entities` — Many-to-many link between chunks and graph nodes
@@ -124,10 +124,10 @@ Run with: `pnpm --filter @workspace/scripts run ingest`
 
 - `query-embedder.ts` — Generates query embedding using `@xenova/transformers` (same model as ingest)
 - `keyword-retrieval.ts` — Full-text search using PostgreSQL `tsvector` + `tsquery` (BM25-style)
-- `vector-retrieval.ts` — Cosine similarity search: loads all chunk embeddings into Node.js, ranks by cosine
-- `graph-expansion.ts` — 1-hop graph traversal: finds entities in top chunks, fetches related chunks
-- `reranker.ts` — Reciprocal Rank Fusion (RRF, k=60) merges keyword/vector/graph results
-- `synthesizer.ts` — Streams answer via Claude claude-haiku-4-5 with SSE, passes conversation history
+- `vector-retrieval.ts` — Cosine similarity search: uses pgvector `<=>` operator at DB layer (no in-memory loading), returns top-K chunks by embedding distance
+- `graph-expansion.ts` — 1-hop graph traversal: finds entities in top chunks, fetches related chunks, includes edge weights for differentiated RRF bonus
+- `reranker.ts` — Reciprocal Rank Fusion (RRF, k=60) merges keyword/vector/graph results; graph bonus is scaled by edge weight
+- `synthesizer.ts` — Streams answer via `claude-sonnet-4-6` (both sync and SSE streaming), passes conversation history for multi-turn context
 
 #### GraphRAG API Endpoints
 

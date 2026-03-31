@@ -73,6 +73,12 @@ paths:
       tags: [kb]
       summary: Create a new conversation session
       description: Creates a new conversation session for multi-turn Q&A
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConversationRequest"
       responses:
         "201":
           description: Conversation created
@@ -214,6 +220,11 @@ components:
         - answer
         - sources
         - retrievedChunks
+
+    CreateConversationRequest:
+      type: object
+      properties: {}
+      description: Optional empty body for creating a new conversation
 
     KbConversation:
       type: object

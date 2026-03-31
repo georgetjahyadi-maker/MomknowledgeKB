@@ -2,6 +2,7 @@ import { pgTable, serial, text, timestamp, integer, index, customType } from "dr
 import { vector } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
+import { sql } from "drizzle-orm";
 import { kbDocumentsTable } from "./kb-documents";
 
 const tsvector = customType<{ data: string; driverData: string }>({
@@ -20,7 +21,9 @@ export const kbChunksTable = pgTable("kb_chunks", {
   chunkIndex: integer("chunk_index").notNull(),
   sectionHeading: text("section_heading"),
   url: text("url"),
-  searchVector: tsvector("search_vector"),
+  searchVector: tsvector("search_vector").generatedAlwaysAs(
+    sql`to_tsvector('english', content)`
+  ),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("kb_chunks_document_id_idx").on(table.documentId),

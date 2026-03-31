@@ -105,7 +105,6 @@ async function processChunks(documentId: number, content: string, url: string): 
         chunkIndex: chunk.chunkIndex,
         sectionHeading: chunk.sectionHeading ?? null,
         url,
-        searchVector: sql`to_tsvector('english', ${chunk.content})` as unknown as string,
       })
       .returning({ id: kbChunksTable.id });
     chunkIds.push(inserted.id);

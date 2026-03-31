@@ -48,6 +48,13 @@ export interface KbQueryResponse {
   retrievedChunks: number;
 }
 
+/**
+ * Optional empty body for creating a new conversation
+ */
+export interface CreateConversationRequest {
+  [key: string]: unknown;
+}
+
 export interface KbConversation {
   id: string;
   createdAt: string;
