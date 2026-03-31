@@ -1,0 +1,14 @@
+diff --git a/src/utils/image.js b/src/utils/image.js
+index 89bb2481ba0afa67fc8967c2b8c1b156e3df590a..f6e7b03e4e8bd12c6d27a793bd2479d9db0af2d3 100644
+--- a/src/utils/image.js
++++ b/src/utils/image.js
+@@ -51,7 +51,8 @@ if (BROWSER_ENV) {
+     }
+ 
+ } else {
+-    throw new Error('Unable to load image processing library.');
++    // Stub: image processing not available (text-only embedding mode)
++    loadImageFunction = null;
+ }
+ 
+ 

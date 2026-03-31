@@ -41,6 +41,101 @@ paths:
               schema:
                 $ref: "#/components/schemas/KbStatus"
 
+  /kb/query:
+    post:
+      operationId: queryKb
+      tags: [kb]
+      summary: Query the knowledge base
+      description: Retrieves relevant passages and synthesises a grounded answer using the LLM
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KbQueryRequest"
+      responses:
+        "200":
+          description: Query result with answer and sources
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KbQueryResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /kb/conversations:
+    post:
+      operationId: createConversation
+      tags: [kb]
+      summary: Create a new conversation session
+      description: Creates a new conversation session for multi-turn Q&A
+      responses:
+        "201":
+          description: Conversation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KbConversation"
+
+  /kb/conversations/{id}/messages:
+    get:
+      operationId: getConversationMessages
+      tags: [kb]
+      summary: Get conversation message history
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Message history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KbMessagesResponse"
+        "404":
+          description: Conversation not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      operationId: sendConversationMessage
+      tags: [kb]
+      summary: Send a message and receive a streamed SSE response
+      description: Sends a user message and streams the assistant reply via Server-Sent Events. Each SSE event is JSON with type "delta" (partial text), "done" (final answer + sources), or "error".
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KbMessageRequest"
+      responses:
+        "200":
+          description: SSE stream of response deltas
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Conversation not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     HealthStatus:
@@ -76,3 +171,110 @@ components:
         - graphEdgeCount
         - lastIngestedAt
         - status
+
+    KbQueryRequest:
+      type: object
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+        - question
+
+    QuerySource:
+      type: object
+      properties:
+        url:
+          type: string
+        excerpt:
+          type: string
+        score:
+          type: number
+        sectionHeading:
+          type: string
+          nullable: true
+      required:
+        - url
+        - excerpt
+        - score
+
+    KbQueryResponse:
+      type: object
+      properties:
+        answer:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuerySource"
+        retrievedChunks:
+          type: integer
+      required:
+        - answer
+        - sources
+        - retrievedChunks
+
+    KbConversation:
+      type: object
+      properties:
+        id:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - createdAt
+
+    KbMessage:
+      type: object
+      properties:
+        id:
+          type: integer
+        conversationId:
+          type: string
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        sources:
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - conversationId
+        - role
+        - content
+        - createdAt
+
+    KbMessagesResponse:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/KbMessage"
+      required:
+        - messages
+
+    KbMessageRequest:
+      type: object
+      properties:
+        message:
+          type: string
+          minLength: 1
+          maxLength: 4000
+      required:
+        - message
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error

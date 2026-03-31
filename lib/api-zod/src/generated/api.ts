@@ -27,3 +27,60 @@ export const GetKbStatusResponse = zod.object({
   lastIngestedAt: zod.coerce.date().nullable(),
   status: zod.enum(["ready", "empty", "ingesting"]),
 });
+
+/**
+ * Retrieves relevant passages and synthesises a grounded answer using the LLM
+ * @summary Query the knowledge base
+ */
+export const queryKbBodyQuestionMax = 2000;
+
+export const QueryKbBody = zod.object({
+  question: zod.string().min(1).max(queryKbBodyQuestionMax),
+});
+
+export const QueryKbResponse = zod.object({
+  answer: zod.string(),
+  sources: zod.array(
+    zod.object({
+      url: zod.string(),
+      excerpt: zod.string(),
+      score: zod.number(),
+      sectionHeading: zod.string().nullish(),
+    }),
+  ),
+  retrievedChunks: zod.number(),
+});
+
+/**
+ * @summary Get conversation message history
+ */
+export const GetConversationMessagesParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const GetConversationMessagesResponse = zod.object({
+  messages: zod.array(
+    zod.object({
+      id: zod.number(),
+      conversationId: zod.string(),
+      role: zod.enum(["user", "assistant"]),
+      content: zod.string(),
+      sources: zod.unknown().nullish(),
+      createdAt: zod.coerce.date(),
+    }),
+  ),
+});
+
+/**
+ * Sends a user message and streams the assistant reply via Server-Sent Events. Each SSE event is JSON with type "delta" (partial text), "done" (final answer + sources), or "error".
+ * @summary Send a message and receive a streamed SSE response
+ */
+export const SendConversationMessageParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const sendConversationMessageBodyMessageMax = 4000;
+
+export const SendConversationMessageBody = zod.object({
+  message: zod.string().min(1).max(sendConversationMessageBodyMessageMax),
+});

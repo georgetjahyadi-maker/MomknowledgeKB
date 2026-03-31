@@ -117,3 +117,28 @@ Run with: `pnpm --filter @workspace/scripts run ingest`
 - `kb_graph_nodes` — Knowledge graph entities with type, name, description
 - `kb_graph_edges` — Entity relationships (subject → predicate → object) with confidence scores
 - `kb_chunk_entities` — Many-to-many link between chunks and graph nodes
+- `kb_conversations` — Conversation sessions for multi-turn chat history
+- `kb_messages` — Individual messages (user/assistant) with sources JSON
+
+#### GraphRAG Retrieval Engine (`artifacts/api-server/src/retrieval/`)
+
+- `query-embedder.ts` — Generates query embedding using `@xenova/transformers` (same model as ingest)
+- `keyword-retrieval.ts` — Full-text search using PostgreSQL `tsvector` + `tsquery` (BM25-style)
+- `vector-retrieval.ts` — Cosine similarity search: loads all chunk embeddings into Node.js, ranks by cosine
+- `graph-expansion.ts` — 1-hop graph traversal: finds entities in top chunks, fetches related chunks
+- `reranker.ts` — Reciprocal Rank Fusion (RRF, k=60) merges keyword/vector/graph results
+- `synthesizer.ts` — Streams answer via Claude claude-haiku-4-5 with SSE, passes conversation history
+
+#### GraphRAG API Endpoints
+
+- `GET /api/kb/status` — Returns document/chunk/graph counts and last ingestion time
+- `POST /api/kb/query` — One-shot query: `{ question }` → `{ answer, sources, retrievedChunks }`
+- `POST /api/kb/conversations` — Create conversation session → `{ id, createdAt }`
+- `GET /api/kb/conversations/:id/messages` — Fetch conversation history
+- `POST /api/kb/conversations/:id/messages` — `{ message }` → SSE stream of `{type:delta|done|error}` events
+
+#### Important: @xenova/transformers Patch
+
+`@xenova/transformers` v2.17.2 requires `sharp` for image processing but throws at module initialization when no image library is available. Since we only need text embedding, we apply a pnpm patch (`patches/@xenova__transformers@2.17.2.patch`) that replaces the `throw` with a no-op stub. This patch is auto-applied on `pnpm install`.
+
+The `artifacts/api-server/sharp-stub/` directory provides a minimal `null`-exporting CJS stub that satisfies the `import sharp from 'sharp'` statement.

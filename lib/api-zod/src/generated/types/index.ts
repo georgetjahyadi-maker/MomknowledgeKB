@@ -6,6 +6,15 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./errorResponse";
 export * from "./healthStatus";
+export * from "./kbConversation";
+export * from "./kbMessage";
+export * from "./kbMessageRequest";
+export * from "./kbMessageRole";
+export * from "./kbMessagesResponse";
+export * from "./kbQueryRequest";
+export * from "./kbQueryResponse";
 export * from "./kbStatus";
 export * from "./kbStatusStatus";
+export * from "./querySource";

@@ -150,6 +150,11 @@ overrides:
   '@esbuild-kit/esm-loader': npm:tsx@^4.21.0
   esbuild: 0.27.3
 
+patchedDependencies:
+  '@xenova/transformers@2.17.2':
+    hash: 8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1
+    path: patches/@xenova__transformers@2.17.2.patch
+
 importers:
 
   .:
@@ -169,6 +174,12 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../lib/db
+      '@workspace/integrations-anthropic-ai':
+        specifier: workspace:*
+        version: link:../../lib/integrations-anthropic-ai
+      '@xenova/transformers':
+        specifier: ^2.17.2
+        version: 2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
@@ -187,6 +198,9 @@ importers:
       pino-http:
         specifier: ^10
         version: 10.5.0
+      zod:
+        specifier: 'catalog:'
+        version: 3.25.76
     devDependencies:
       '@types/cookie-parser':
         specifier: ^1.4.10
@@ -465,7 +479,7 @@ importers:
         version: link:../lib/integrations-anthropic-ai
       '@xenova/transformers':
         specifier: ^2.17.2
-        version: 2.17.2
+        version: 2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)
       axios:
         specifier: ^1.7.9
         version: 1.14.0
@@ -4668,7 +4682,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@xenova/transformers@2.17.2':
+  '@xenova/transformers@2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)':
     dependencies:
       '@huggingface/jinja': 0.2.2
       onnxruntime-web: 1.14.0

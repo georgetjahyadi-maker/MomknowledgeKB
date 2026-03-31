@@ -5,18 +5,30 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
+  MutationFunction,
   QueryFunction,
   QueryKey,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
 } from "@tanstack/react-query";
 
-import type { HealthStatus, KbStatus } from "./api.schemas";
+import type {
+  ErrorResponse,
+  HealthStatus,
+  KbConversation,
+  KbMessageRequest,
+  KbMessagesResponse,
+  KbQueryRequest,
+  KbQueryResponse,
+  KbStatus,
+} from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
-import type { ErrorType } from "../custom-fetch";
+import type { ErrorType, BodyType } from "../custom-fetch";
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -173,3 +185,349 @@ export function useGetKbStatus<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * Retrieves relevant passages and synthesises a grounded answer using the LLM
+ * @summary Query the knowledge base
+ */
+export const getQueryKbUrl = () => {
+  return `/api/kb/query`;
+};
+
+export const queryKb = async (
+  kbQueryRequest: KbQueryRequest,
+  options?: RequestInit,
+): Promise<KbQueryResponse> => {
+  return customFetch<KbQueryResponse>(getQueryKbUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(kbQueryRequest),
+  });
+};
+
+export const getQueryKbMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof queryKb>>,
+    TError,
+    { data: BodyType<KbQueryRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof queryKb>>,
+  TError,
+  { data: BodyType<KbQueryRequest> },
+  TContext
+> => {
+  const mutationKey = ["queryKb"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof queryKb>>,
+    { data: BodyType<KbQueryRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return queryKb(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type QueryKbMutationResult = NonNullable<
+  Awaited<ReturnType<typeof queryKb>>
+>;
+export type QueryKbMutationBody = BodyType<KbQueryRequest>;
+export type QueryKbMutationError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Query the knowledge base
+ */
+export const useQueryKb = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof queryKb>>,
+    TError,
+    { data: BodyType<KbQueryRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof queryKb>>,
+  TError,
+  { data: BodyType<KbQueryRequest> },
+  TContext
+> => {
+  return useMutation(getQueryKbMutationOptions(options));
+};
+
+/**
+ * Creates a new conversation session for multi-turn Q&A
+ * @summary Create a new conversation session
+ */
+export const getCreateConversationUrl = () => {
+  return `/api/kb/conversations`;
+};
+
+export const createConversation = async (
+  options?: RequestInit,
+): Promise<KbConversation> => {
+  return customFetch<KbConversation>(getCreateConversationUrl(), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getCreateConversationMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createConversation>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createConversation>>,
+  TError,
+  void,
+  TContext
+> => {
+  const mutationKey = ["createConversation"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createConversation>>,
+    void
+  > = () => {
+    return createConversation(requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateConversationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createConversation>>
+>;
+
+export type CreateConversationMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Create a new conversation session
+ */
+export const useCreateConversation = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createConversation>>,
+    TError,
+    void,
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createConversation>>,
+  TError,
+  void,
+  TContext
+> => {
+  return useMutation(getCreateConversationMutationOptions(options));
+};
+
+/**
+ * @summary Get conversation message history
+ */
+export const getGetConversationMessagesUrl = (id: string) => {
+  return `/api/kb/conversations/${id}/messages`;
+};
+
+export const getConversationMessages = async (
+  id: string,
+  options?: RequestInit,
+): Promise<KbMessagesResponse> => {
+  return customFetch<KbMessagesResponse>(getGetConversationMessagesUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetConversationMessagesQueryKey = (id: string) => {
+  return [`/api/kb/conversations/${id}/messages`] as const;
+};
+
+export const getGetConversationMessagesQueryOptions = <
+  TData = Awaited<ReturnType<typeof getConversationMessages>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getConversationMessages>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetConversationMessagesQueryKey(id);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getConversationMessages>>
+  > = ({ signal }) =>
+    getConversationMessages(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!id,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getConversationMessages>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetConversationMessagesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getConversationMessages>>
+>;
+export type GetConversationMessagesQueryError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Get conversation message history
+ */
+
+export function useGetConversationMessages<
+  TData = Awaited<ReturnType<typeof getConversationMessages>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getConversationMessages>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetConversationMessagesQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Sends a user message and streams the assistant reply via Server-Sent Events. Each SSE event is JSON with type "delta" (partial text), "done" (final answer + sources), or "error".
+ * @summary Send a message and receive a streamed SSE response
+ */
+export const getSendConversationMessageUrl = (id: string) => {
+  return `/api/kb/conversations/${id}/messages`;
+};
+
+export const sendConversationMessage = async (
+  id: string,
+  kbMessageRequest: KbMessageRequest,
+  options?: RequestInit,
+): Promise<string> => {
+  return customFetch<string>(getSendConversationMessageUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(kbMessageRequest),
+  });
+};
+
+export const getSendConversationMessageMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendConversationMessage>>,
+    TError,
+    { id: string; data: BodyType<KbMessageRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof sendConversationMessage>>,
+  TError,
+  { id: string; data: BodyType<KbMessageRequest> },
+  TContext
+> => {
+  const mutationKey = ["sendConversationMessage"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof sendConversationMessage>>,
+    { id: string; data: BodyType<KbMessageRequest> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return sendConversationMessage(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SendConversationMessageMutationResult = NonNullable<
+  Awaited<ReturnType<typeof sendConversationMessage>>
+>;
+export type SendConversationMessageMutationBody = BodyType<KbMessageRequest>;
+export type SendConversationMessageMutationError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Send a message and receive a streamed SSE response
+ */
+export const useSendConversationMessage = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof sendConversationMessage>>,
+    TError,
+    { id: string; data: BodyType<KbMessageRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof sendConversationMessage>>,
+  TError,
+  { id: string; data: BodyType<KbMessageRequest> },
+  TContext
+> => {
+  return useMutation(getSendConversationMessageMutationOptions(options));
+};

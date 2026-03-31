@@ -26,3 +26,61 @@ export interface KbStatus {
   lastIngestedAt: string | null;
   status: KbStatusStatus;
 }
+
+export interface KbQueryRequest {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  question: string;
+}
+
+export interface QuerySource {
+  url: string;
+  excerpt: string;
+  score: number;
+  sectionHeading?: string | null;
+}
+
+export interface KbQueryResponse {
+  answer: string;
+  sources: QuerySource[];
+  retrievedChunks: number;
+}
+
+export interface KbConversation {
+  id: string;
+  createdAt: string;
+}
+
+export type KbMessageRole = (typeof KbMessageRole)[keyof typeof KbMessageRole];
+
+export const KbMessageRole = {
+  user: "user",
+  assistant: "assistant",
+} as const;
+
+export interface KbMessage {
+  id: number;
+  conversationId: string;
+  role: KbMessageRole;
+  content: string;
+  sources?: unknown | null;
+  createdAt: string;
+}
+
+export interface KbMessagesResponse {
+  messages: KbMessage[];
+}
+
+export interface KbMessageRequest {
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  message: string;
+}
+
+export interface ErrorResponse {
+  error: string;
+}

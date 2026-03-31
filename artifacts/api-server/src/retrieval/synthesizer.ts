@@ -1,0 +1,116 @@
+import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { RetrievedChunk, QuerySource } from "./types.js";
+
+const SYSTEM_PROMPT = `You are a knowledgeable assistant specializing in Singapore employment law and practices from the Ministry of Manpower (MOM).
+
+Answer the user's question based ONLY on the provided context passages below. Do not use outside knowledge or make up information.
+
+Rules:
+1. If the context does not contain enough information to answer, say: "I don't have sufficient information in the knowledge base to answer this question accurately."
+2. Be precise with specific values: dates, percentages, salary thresholds, leave entitlements, etc.
+3. Structure your answer clearly with key points when appropriate.
+4. Reference source URLs naturally when citing specific rules or requirements.
+5. Do not speculate or generalize beyond what the context states.`;
+
+export interface ConversationTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+function buildContextBlock(chunks: RetrievedChunk[]): string {
+  if (chunks.length === 0) {
+    return "No relevant context passages were found.";
+  }
+  return chunks
+    .map(
+      (c, i) =>
+        `[Passage ${i + 1}] Source: ${c.url}${c.sectionHeading ? ` — ${c.sectionHeading}` : ""}\n${c.content}`
+    )
+    .join("\n\n---\n\n");
+}
+
+function extractSources(chunks: RetrievedChunk[]): QuerySource[] {
+  const seen = new Set<string>();
+  return chunks
+    .filter((c) => {
+      if (seen.has(c.url)) return false;
+      seen.add(c.url);
+      return true;
+    })
+    .slice(0, 6)
+    .map((c) => ({
+      url: c.url,
+      excerpt: c.content.substring(0, 200).replace(/\s+/g, " ").trim() + "…",
+      score: Math.round(c.finalScore * 1000) / 1000,
+      sectionHeading: c.sectionHeading,
+    }));
+}
+
+export async function synthesizeAnswer(
+  question: string,
+  chunks: RetrievedChunk[],
+  history: ConversationTurn[] = []
+): Promise<{ answer: string; sources: QuerySource[] }> {
+  const contextBlock = buildContextBlock(chunks);
+
+  const messages: Array<{ role: "user" | "assistant"; content: string }> = [];
+
+  for (const turn of history) {
+    messages.push({ role: turn.role, content: turn.content });
+  }
+
+  messages.push({
+    role: "user",
+    content: `CONTEXT PASSAGES:\n\n${contextBlock}\n\n---\n\nQUESTION: ${question}`,
+  });
+
+  const response = await anthropic.messages.create({
+    model: "claude-haiku-4-5",
+    max_tokens: 1024,
+    system: SYSTEM_PROMPT,
+    messages,
+  });
+
+  const answer =
+    response.content[0]?.type === "text" ? response.content[0].text : "Unable to generate an answer.";
+
+  return { answer, sources: extractSources(chunks) };
+}
+
+export async function* synthesizeAnswerStream(
+  question: string,
+  chunks: RetrievedChunk[],
+  history: ConversationTurn[] = []
+): AsyncGenerator<string> {
+  const contextBlock = buildContextBlock(chunks);
+
+  const messages: Array<{ role: "user" | "assistant"; content: string }> = [];
+
+  for (const turn of history) {
+    messages.push({ role: turn.role, content: turn.content });
+  }
+
+  messages.push({
+    role: "user",
+    content: `CONTEXT PASSAGES:\n\n${contextBlock}\n\n---\n\nQUESTION: ${question}`,
+  });
+
+  const stream = await anthropic.messages.create({
+    model: "claude-haiku-4-5",
+    max_tokens: 1024,
+    system: SYSTEM_PROMPT,
+    messages,
+    stream: true,
+  });
+
+  for await (const event of stream) {
+    if (
+      event.type === "content_block_delta" &&
+      event.delta.type === "text_delta"
+    ) {
+      yield event.delta.text;
+    }
+  }
+}
+
+export { extractSources };
