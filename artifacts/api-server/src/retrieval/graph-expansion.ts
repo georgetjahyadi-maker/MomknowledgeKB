@@ -5,7 +5,7 @@ import {
   kbGraphEdgesTable,
   kbGraphNodesTable,
 } from "@workspace/db";
-import { inArray, ilike, or } from "drizzle-orm";
+import { inArray, ilike, or, eq, and, sql } from "drizzle-orm";
 import type { GraphTrace } from "./types.js";
 
 export interface GraphExpandedChunk {
@@ -30,25 +30,39 @@ const EDGE_WEIGHT_MULTIPLIERS: Record<string, number> = {
   SUPERSEDES: 1.0,
   EXEMPTS: 1.0,
   LINKED_TO: 0.8,
-  // PART_OF is direction-aware — see getEdgeMultiplier for details.
+  // PART_OF is direction-aware — multiplier depends on whether the destination
+  // is a hub parent (many children) or a specific parent (few children).
+  // See getPartOfMultiplier() for the logic.
 };
 
 /**
- * Returns the weight multiplier for a graph edge.
+ * PART_OF direction-aware multiplier.
  *
- * PART_OF uses direction-aware multipliers to control hub fan-out:
- *   - fromQuerySeeded=true  → specific topic node going UP to its parent (0.8)
- *     e.g. "paternity leave" PART_OF "employment act" — a targeted parent hop.
- *   - fromQuerySeeded=false → chunk-derived hub node going FURTHER up to a broader
- *     umbrella concept (0.5). These hub-to-hub hops (e.g. "employment act" PART_OF
- *     "conditions of service") fan out to very general nodes and add noise.
+ * In the KB graph, every PART_OF edge is stored child→parent (fromNode IS PART
+ * OF toNode). But "child→parent" hops have different values depending on how
+ * broad the destination parent is:
  *
- * All other relationship types ignore the fromQuerySeeded parameter.
+ *   toPartOfInDegree HIGH  → toNode is a hub parent (many things are part of it,
+ *     e.g. "employment act" with 57 children) — reaching it adds noise.
+ *     Multiplier: 0.5
+ *
+ *   toPartOfInDegree LOW   → toNode is a specific parent (few children,
+ *     e.g. "government-paid paternity leave" with 2-3 children) — a targeted
+ *     upward hop that is still useful.
+ *     Multiplier: 0.8
+ *
+ * HUB_THRESHOLD = 5: anything with 5+ nodes as PART_OF children is treated as
+ * a hub parent. Validated against the actual KB:
+ *   employment act=57, work injury compensation=39, medical benefits=14,
+ *   government-paid paternity leave=2 → correct split.
  */
-function getEdgeMultiplier(relationship: string, fromQuerySeeded = false): number {
-  if (relationship === "PART_OF") {
-    return fromQuerySeeded ? 0.8 : 0.5;
-  }
+const PART_OF_HUB_THRESHOLD = 5;
+
+function getPartOfMultiplier(toPartOfInDegree: number): number {
+  return toPartOfInDegree >= PART_OF_HUB_THRESHOLD ? 0.5 : 0.8;
+}
+
+function getEdgeMultiplier(relationship: string): number {
   return EDGE_WEIGHT_MULTIPLIERS[relationship] ?? 1.0;
 }
 
@@ -212,10 +226,44 @@ export async function graphExpand(
     };
   }
 
+  // For PART_OF edges, compute the in-degree of each destination node (how many
+  // KB nodes are "part of" it). High in-degree = broad hub parent (e.g. "employment
+  // act" with 57 children) — traversal to it gets multiplier 0.5 to suppress noise.
+  // Low in-degree = specific parent (e.g. "government-paid paternity leave" with 2
+  // children) — traversal gets 0.8 as a useful targeted parent hop.
+  const partOfTargetIds = [
+    ...new Set(
+      edges.filter((e) => e.relationship === "PART_OF").map((e) => e.toNodeId)
+    ),
+  ];
+
+  const partOfInDegree = new Map<number, number>();
+  if (partOfTargetIds.length > 0) {
+    const inDegreeRows = await db
+      .select({
+        toNodeId: kbGraphEdgesTable.toNodeId,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(kbGraphEdgesTable)
+      .where(
+        and(
+          eq(kbGraphEdgesTable.relationship, "PART_OF"),
+          inArray(kbGraphEdgesTable.toNodeId, partOfTargetIds)
+        )
+      )
+      .groupBy(kbGraphEdgesTable.toNodeId);
+
+    for (const row of inDegreeRows) {
+      partOfInDegree.set(row.toNodeId, row.count);
+    }
+  }
+
   const edgeWeightByNode = new Map<number, number>();
   for (const edge of edges) {
-    const fromQuerySeeded = directSeedNodeIdSet.has(edge.fromNodeId);
-    const multiplier = getEdgeMultiplier(edge.relationship, fromQuerySeeded);
+    const multiplier =
+      edge.relationship === "PART_OF"
+        ? getPartOfMultiplier(partOfInDegree.get(edge.toNodeId) ?? 0)
+        : getEdgeMultiplier(edge.relationship);
     const adjustedWeight = edge.weight * multiplier;
     const existing = edgeWeightByNode.get(edge.toNodeId) ?? 0;
     edgeWeightByNode.set(edge.toNodeId, Math.max(existing, adjustedWeight));
@@ -256,8 +304,16 @@ export async function graphExpand(
     .map(([id]) => id);
 
   const sortedEdges = [...edges].sort((a, b) => {
-    const wa = a.weight * getEdgeMultiplier(a.relationship, directSeedNodeIdSet.has(a.fromNodeId));
-    const wb = b.weight * getEdgeMultiplier(b.relationship, directSeedNodeIdSet.has(b.fromNodeId));
+    const wa =
+      a.weight *
+      (a.relationship === "PART_OF"
+        ? getPartOfMultiplier(partOfInDegree.get(a.toNodeId) ?? 0)
+        : getEdgeMultiplier(a.relationship));
+    const wb =
+      b.weight *
+      (b.relationship === "PART_OF"
+        ? getPartOfMultiplier(partOfInDegree.get(b.toNodeId) ?? 0)
+        : getEdgeMultiplier(b.relationship));
     return wb - wa;
   });
 
