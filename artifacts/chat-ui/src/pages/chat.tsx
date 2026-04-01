@@ -49,7 +49,7 @@ interface RetrievalTimings {
 
 interface RetrievalStats {
   timings: RetrievalTimings;
-  counts: { keyword: number; vector: number; graph: number; final: number; expandedQueryCount?: number; querySeededNodeCount?: number };
+  counts: { keyword: number; vector: number; graph: number; final: number; expandedQueryCount?: number };
   topScore: number;
   graphTrace?: GraphTrace;
 }
@@ -79,7 +79,6 @@ interface GraphTrace {
   neighborNodes: GraphTraceNode[];
   edges: GraphTraceEdge[];
   expandedChunkCount: number;
-  querySeededNodeCount?: number;
 }
 
 interface Message {
@@ -134,7 +133,6 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
   const { timings, counts } = retrieval;
 
   const expanded = (counts.expandedQueryCount ?? 0) > 0;
-  const querySeeded = (counts.querySeededNodeCount ?? 0) > 0;
 
   const maxMs = Math.max(
     timings.preprocessMs ?? 0,
@@ -146,20 +144,16 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
     1
   );
 
-  function preprocessDetail(): string {
-    if (expanded) return `${counts.expandedQueryCount} queries · BM25 fallback`;
-    if (querySeeded) return `${counts.querySeededNodeCount} graph seed${(counts.querySeededNodeCount ?? 0) === 1 ? "" : "s"} matched`;
-    return "entities extracted · BM25 found results";
-  }
-
   const rows: { label: string; icon: React.ReactNode; ms: number; detail?: string; parallel?: boolean }[] = [
     ...(timings.preprocessMs != null
       ? [
           {
-            label: "Query analysis",
+            label: "Query expansion",
             icon: <Zap className="w-3 h-3" />,
             ms: timings.preprocessMs,
-            detail: preprocessDetail(),
+            detail: expanded
+              ? `${counts.expandedQueryCount} queries generated · on BM25 miss`
+              : "skipped (BM25 found results)",
             parallel: true,
           },
         ]
@@ -288,12 +282,10 @@ function NodeChip({ name, type }: { name: string; type: string }) {
 
 function GraphPanel({ trace }: { trace: GraphTrace }) {
   const [open, setOpen] = useState(false);
-  const { seedNodes, neighborNodes, edges, expandedChunkCount, querySeededNodeCount } = trace;
+  const { seedNodes, neighborNodes, edges, expandedChunkCount } = trace;
 
   const hasData = seedNodes.length > 0 || edges.length > 0;
   if (!hasData) return null;
-
-  const directSeeds = querySeededNodeCount ?? 0;
 
   return (
     <div className="mt-1 rounded-xl border border-border bg-muted/40 overflow-hidden text-xs">
@@ -309,12 +301,6 @@ function GraphPanel({ trace }: { trace: GraphTrace }) {
             {edges.length > 0 && ` · ${edges.length} edge${edges.length === 1 ? "" : "s"} traversed`}
             {expandedChunkCount > 0 && ` · +${expandedChunkCount} chunk${expandedChunkCount === 1 ? "" : "s"} from graph`}
           </span>
-          {directSeeds > 0 && (
-            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium text-[10px]">
-              <Network className="w-2.5 h-2.5" />
-              {directSeeds} query-matched
-            </span>
-          )}
           {expandedChunkCount === 0 && edges.length > 0 && (
             <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground text-[10px]">
               no new chunks
