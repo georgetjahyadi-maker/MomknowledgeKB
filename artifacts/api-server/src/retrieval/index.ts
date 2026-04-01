@@ -3,11 +3,11 @@ import { keywordSearch } from "./keyword-retrieval.js";
 import { vectorSearch } from "./vector-retrieval.js";
 import { graphExpand } from "./graph-expansion.js";
 import { rerank } from "./reranker.js";
-import { RetrievedChunk, QuerySource, RetrievalResult } from "./types.js";
+import { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats } from "./types.js";
 
 export { synthesizeAnswer, synthesizeAnswerStream, extractSources } from "./synthesizer.js";
 export type { ConversationTurn } from "./synthesizer.js";
-export type { RetrievedChunk, QuerySource, RetrievalResult };
+export type { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats };
 
 export async function retrieve(
   query: string,
@@ -25,12 +25,18 @@ export async function retrieve(
     finalTopN = 10,
   } = options;
 
+  const totalStart = performance.now();
+
+  const phase1Start = performance.now();
   const [queryEmbedding, keywordResults] = await Promise.all([
     embedQuery(query),
     keywordSearch(query, keywordTopK),
   ]);
+  const embedAndKeywordMs = Math.round(performance.now() - phase1Start);
 
+  const vectorStart = performance.now();
   const vectorResults = await vectorSearch(queryEmbedding, vectorTopK);
+  const vectorMs = Math.round(performance.now() - vectorStart);
 
   const seedChunkIds = [
     ...new Set([
@@ -44,9 +50,15 @@ export async function retrieve(
     ...vectorResults.map((r) => r.id),
   ];
 
+  const graphStart = performance.now();
   const graphResults = await graphExpand(seedChunkIds, allFoundIds, graphMaxResults);
+  const graphMs = Math.round(performance.now() - graphStart);
 
+  const rerankStart = performance.now();
   const chunks = rerank(keywordResults, vectorResults, graphResults, finalTopN);
+  const rerankMs = Math.round(performance.now() - rerankStart);
+
+  const totalRetrievalMs = Math.round(performance.now() - totalStart);
 
   const seen = new Set<string>();
   const sources: QuerySource[] = chunks
@@ -63,5 +75,22 @@ export async function retrieve(
       sectionHeading: c.sectionHeading,
     }));
 
-  return { chunks, sources };
+  const stats: RetrievalStats = {
+    timings: {
+      embedAndKeywordMs,
+      vectorMs,
+      graphMs,
+      rerankMs,
+      totalRetrievalMs,
+    },
+    counts: {
+      keyword: keywordResults.length,
+      vector: vectorResults.length,
+      graph: graphResults.length,
+      final: chunks.length,
+    },
+    topScore: chunks.length > 0 ? Math.round(chunks[0].finalScore * 1000) / 1000 : 0,
+  };
+
+  return { chunks, sources, stats };
 }

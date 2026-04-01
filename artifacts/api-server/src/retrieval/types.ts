@@ -17,7 +17,27 @@ export interface QuerySource {
   sectionHeading?: string | null;
 }
 
+export interface RetrievalTimings {
+  embedAndKeywordMs: number;
+  vectorMs: number;
+  graphMs: number;
+  rerankMs: number;
+  totalRetrievalMs: number;
+}
+
+export interface RetrievalStats {
+  timings: RetrievalTimings;
+  counts: {
+    keyword: number;
+    vector: number;
+    graph: number;
+    final: number;
+  };
+  topScore: number;
+}
+
 export interface RetrievalResult {
   chunks: RetrievedChunk[];
   sources: QuerySource[];
+  stats: RetrievalStats;
 }

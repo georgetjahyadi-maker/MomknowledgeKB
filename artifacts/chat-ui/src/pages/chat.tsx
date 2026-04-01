@@ -1,7 +1,21 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Send, RotateCcw, ExternalLink, BookOpen, Loader2, ChevronDown } from "lucide-react";
+import {
+  Send,
+  RotateCcw,
+  ExternalLink,
+  BookOpen,
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Zap,
+  Search,
+  Database,
+  Network,
+  Cpu,
+  Clock,
+} from "lucide-react";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 
@@ -11,12 +25,34 @@ interface Source {
   snippet?: string;
 }
 
+interface RetrievalTimings {
+  embedAndKeywordMs: number;
+  vectorMs: number;
+  graphMs: number;
+  rerankMs: number;
+  totalRetrievalMs: number;
+}
+
+interface RetrievalStats {
+  timings: RetrievalTimings;
+  counts: { keyword: number; vector: number; graph: number; final: number };
+  topScore: number;
+}
+
+interface PerfStats {
+  retrieval: RetrievalStats;
+  llmMs: number;
+  totalMs: number;
+}
+
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
   streaming?: boolean;
+  retrievalDone?: boolean;
+  perfStats?: PerfStats;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -34,6 +70,121 @@ function TypingIndicator() {
       <span className="w-2 h-2 rounded-full bg-primary/60 animate-bounce [animation-delay:0ms]" />
       <span className="w-2 h-2 rounded-full bg-primary/60 animate-bounce [animation-delay:150ms]" />
       <span className="w-2 h-2 rounded-full bg-primary/60 animate-bounce [animation-delay:300ms]" />
+    </div>
+  );
+}
+
+function RetrievingIndicator() {
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground px-1 py-0.5">
+      <Search className="w-3 h-3 animate-pulse text-primary" />
+      <span>Searching knowledge base…</span>
+    </div>
+  );
+}
+
+function bar(ms: number, maxMs: number) {
+  const pct = Math.min(100, Math.round((ms / maxMs) * 100));
+  return pct;
+}
+
+function PerfPanel({ stats }: { stats: PerfStats }) {
+  const [open, setOpen] = useState(false);
+  const { retrieval, llmMs, totalMs } = stats;
+  const { timings, counts } = retrieval;
+
+  const maxMs = Math.max(
+    timings.embedAndKeywordMs,
+    timings.vectorMs,
+    timings.graphMs,
+    timings.rerankMs,
+    llmMs,
+    1
+  );
+
+  const rows: { label: string; icon: React.ReactNode; ms: number; detail?: string }[] = [
+    {
+      label: "Embed + BM25",
+      icon: <Search className="w-3 h-3" />,
+      ms: timings.embedAndKeywordMs,
+      detail: `${counts.keyword} keyword hits`,
+    },
+    {
+      label: "Vector search",
+      icon: <Database className="w-3 h-3" />,
+      ms: timings.vectorMs,
+      detail: `${counts.vector} vector hits`,
+    },
+    {
+      label: "Graph expansion",
+      icon: <Network className="w-3 h-3" />,
+      ms: timings.graphMs,
+      detail: `+${counts.graph} graph chunks`,
+    },
+    {
+      label: "Rerank & merge",
+      icon: <Cpu className="w-3 h-3" />,
+      ms: timings.rerankMs,
+      detail: `${counts.final} final chunks`,
+    },
+    {
+      label: "LLM generation",
+      icon: <Zap className="w-3 h-3" />,
+      ms: llmMs,
+      detail: `claude-sonnet-4-6`,
+    },
+  ];
+
+  return (
+    <div className="mt-1 rounded-xl border border-border bg-muted/40 overflow-hidden text-xs">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted/60 transition-colors text-muted-foreground"
+      >
+        <div className="flex items-center gap-1.5 font-medium">
+          <Clock className="w-3 h-3 text-primary" />
+          <span className="text-foreground">
+            {totalMs < 1000 ? `${totalMs} ms` : `${(totalMs / 1000).toFixed(1)} s`} total
+          </span>
+          <span className="text-muted-foreground">
+            · {timings.totalRetrievalMs} ms retrieval · {llmMs} ms LLM
+          </span>
+        </div>
+        {open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+      </button>
+
+      {open && (
+        <div className="px-3 pb-3 space-y-2 border-t border-border pt-2">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-muted-foreground mb-2">
+            <span>Top chunk score: <span className="text-foreground font-medium">{retrieval.topScore}</span></span>
+            <span>Final chunks: <span className="text-foreground font-medium">{counts.final}</span></span>
+          </div>
+          <div className="space-y-1.5">
+            {rows.map((row) => (
+              <div key={row.label} className="space-y-0.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-muted-foreground">
+                    {row.icon}
+                    <span>{row.label}</span>
+                    {row.detail && (
+                      <span className="text-muted-foreground/60">({row.detail})</span>
+                    )}
+                  </div>
+                  <span className="font-mono text-foreground tabular-nums">
+                    {row.ms} ms
+                  </span>
+                </div>
+                <div className="h-1 rounded-full bg-border overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-primary/50 transition-all duration-500"
+                    style={{ width: `${bar(row.ms, maxMs)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -66,6 +217,7 @@ function SourceCard({ source }: { source: Source }) {
 function MessageBubble({ message }: { message: Message }) {
   const isUser = message.role === "user";
   const isEmpty = !message.content && message.streaming;
+  const isRetrieving = isEmpty && !message.retrievalDone;
 
   return (
     <div className={`flex gap-3 ${isUser ? "flex-row-reverse" : "flex-row"}`}>
@@ -88,7 +240,7 @@ function MessageBubble({ message }: { message: Message }) {
           }`}
         >
           {isEmpty ? (
-            <TypingIndicator />
+            isRetrieving ? <RetrievingIndicator /> : <TypingIndicator />
           ) : isUser ? (
             <p className="whitespace-pre-wrap">{message.content}</p>
           ) : (
@@ -102,6 +254,12 @@ function MessageBubble({ message }: { message: Message }) {
             <span className="inline-block w-0.5 h-4 bg-current align-middle ml-0.5 animate-pulse" />
           )}
         </div>
+
+        {!isUser && message.perfStats && (
+          <div className="w-full">
+            <PerfPanel stats={message.perfStats} />
+          </div>
+        )}
 
         {!message.streaming && message.sources && message.sources.length > 0 && (
           <div className="w-full">
@@ -168,7 +326,7 @@ export default function ChatPage() {
       setMessages((prev) => [
         ...prev,
         { id: userMsgId, role: "user", content: text.trim() },
-        { id: assistantMsgId, role: "assistant", content: "", streaming: true },
+        { id: assistantMsgId, role: "assistant", content: "", streaming: true, retrievalDone: false },
       ]);
 
       try {
@@ -188,9 +346,7 @@ export default function ChatPage() {
           signal: ctrl.signal,
         });
 
-        if (!res.ok) {
-          throw new Error(`Server error ${res.status}`);
-        }
+        if (!res.ok) throw new Error(`Server error ${res.status}`);
 
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
@@ -209,11 +365,17 @@ export default function ChatPage() {
             try {
               const evt = JSON.parse(line.slice(6));
 
-              if (evt.type === "delta") {
+              if (evt.type === "retrieval_done") {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantMsgId ? { ...m, retrievalDone: true } : m
+                  )
+                );
+              } else if (evt.type === "delta") {
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, content: m.content + evt.text }
+                      ? { ...m, content: m.content + evt.text, retrievalDone: true }
                       : m
                   )
                 );
@@ -221,7 +383,12 @@ export default function ChatPage() {
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, streaming: false, sources: evt.sources ?? [] }
+                      ? {
+                          ...m,
+                          streaming: false,
+                          sources: evt.sources ?? [],
+                          perfStats: evt.perfStats ?? undefined,
+                        }
                       : m
                   )
                 );

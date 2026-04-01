@@ -111,7 +111,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
   };
 
   try {
-    const { chunks } = await retrieve(message);
+    const { chunks, stats } = await retrieve(message);
 
     if (chunks.length === 0) {
       const noContextAnswer =
@@ -130,18 +130,31 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
         .where(eq(kbConversationsTable.id, id));
 
       sendEvent({ type: "delta", text: noContextAnswer });
-      sendEvent({ type: "done", answer: noContextAnswer, sources: [] });
+      sendEvent({
+        type: "done",
+        answer: noContextAnswer,
+        sources: [],
+        perfStats: {
+          retrieval: stats,
+          llmMs: 0,
+          totalMs: stats.timings.totalRetrievalMs,
+        },
+      });
       res.end();
       return;
     }
 
+    sendEvent({ type: "retrieval_done", stats });
+
     let fullAnswer = "";
+    const llmStart = performance.now();
 
     for await (const delta of synthesizeAnswerStream(message, chunks, history)) {
       fullAnswer += delta;
       sendEvent({ type: "delta", text: delta });
     }
 
+    const llmMs = Math.round(performance.now() - llmStart);
     const sources = extractSources(chunks);
 
     await db.insert(kbMessagesTable).values({
@@ -156,7 +169,16 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
       .set({ updatedAt: new Date() })
       .where(eq(kbConversationsTable.id, id));
 
-    sendEvent({ type: "done", answer: fullAnswer, sources });
+    sendEvent({
+      type: "done",
+      answer: fullAnswer,
+      sources,
+      perfStats: {
+        retrieval: stats,
+        llmMs,
+        totalMs: stats.timings.totalRetrievalMs + llmMs,
+      },
+    });
     res.end();
   } catch (err) {
     req.log.error({ err }, "Conversation message failed");
