@@ -7,6 +7,7 @@ import {
   tryAcquireIngestionLock,
   releaseIngestionLock,
 } from "../ingestion/ingestion-service.js";
+import { assertSafeUrl, SsrfError } from "../ingestion/ssrf-guard.js";
 import { z } from "zod";
 
 const router: IRouter = Router();
@@ -176,6 +177,16 @@ router.post("/kb/sources/:id/reingest", async (req, res) => {
     if (docs.length === 0) {
       res.status(400).json({ error: "No documents linked to this source" });
       return;
+    }
+
+    try {
+      await assertSafeUrl(source.url);
+    } catch (err) {
+      if (err instanceof SsrfError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      throw err;
     }
 
     const urls = docs.map((d) => d.url);

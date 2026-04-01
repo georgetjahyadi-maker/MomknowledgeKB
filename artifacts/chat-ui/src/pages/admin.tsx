@@ -157,7 +157,7 @@ function SourceDetailPanel({
   const [reingesting, setReingesting] = useState(false);
   const [reingestProgress, setReingestProgress] = useState(0);
   const [reingestDocStatuses, setReingestDocStatuses] = useState<Map<string, DocStatus>>(new Map());
-  const [reingestSummary, setReingestSummary] = useState<{ total: number; succeeded: number } | null>(null);
+  const [reingestSummary, setReingestSummary] = useState<{ total: number; succeeded: number; failed: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const LIMIT = 10;
 
@@ -208,7 +208,8 @@ function SourceDetailPanel({
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    let doneCount = 0;
+    let succeededCount = 0;
+    let failedCount = 0;
     let totalCount = total;
 
     try {
@@ -252,23 +253,23 @@ function SourceDetailPanel({
               return next;
             });
           } else if (evtType === "done") {
-            doneCount++;
+            succeededCount++;
             setReingestDocStatuses((prev) => {
               const next = new Map(prev);
               next.set(evtUrl, { phase: "done", chunkCount: evt.chunkCount as number });
               return next;
             });
-            setReingestProgress(doneCount / Math.max(totalCount, 1));
+            setReingestProgress((succeededCount + failedCount) / Math.max(totalCount, 1));
           } else if (evtType === "failed") {
-            doneCount++;
+            failedCount++;
             setReingestDocStatuses((prev) => {
               const next = new Map(prev);
               next.set(evtUrl, { phase: "failed", message: evt.message as string });
               return next;
             });
-            setReingestProgress(doneCount / Math.max(totalCount, 1));
+            setReingestProgress((succeededCount + failedCount) / Math.max(totalCount, 1));
           } else if (evtType === "complete") {
-            setReingestSummary({ total: totalCount, succeeded: doneCount });
+            setReingestSummary({ total: totalCount, succeeded: succeededCount, failed: failedCount });
             setReingestProgress(1);
             onIngestComplete();
             loadData();
@@ -360,10 +361,15 @@ function SourceDetailPanel({
       )}
 
       {reingestSummary && !reingesting && (
-        <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm">
-          <CheckCircle className="w-4 h-4 text-green-600 shrink-0" />
-          <span className="text-green-800 dark:text-green-300">
-            Re-ingestion complete: {reingestSummary.succeeded} of {reingestSummary.total} documents updated.
+        <div className={`flex items-center gap-3 px-3 py-2 rounded-lg border text-sm ${
+          reingestSummary.failed > 0
+            ? "bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800"
+            : "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800"
+        }`}>
+          <CheckCircle className={`w-4 h-4 shrink-0 ${reingestSummary.failed > 0 ? "text-yellow-600" : "text-green-600"}`} />
+          <span className={reingestSummary.failed > 0 ? "text-yellow-800 dark:text-yellow-300" : "text-green-800 dark:text-green-300"}>
+            Re-ingestion complete: {reingestSummary.succeeded} succeeded
+            {reingestSummary.failed > 0 ? `, ${reingestSummary.failed} failed` : ""} of {reingestSummary.total} documents.
           </span>
         </div>
       )}
