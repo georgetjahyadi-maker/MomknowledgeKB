@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
+import { Link } from "wouter";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -15,6 +16,7 @@ import {
   Network,
   Cpu,
   Clock,
+  Settings,
 } from "lucide-react";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
@@ -567,6 +569,14 @@ export default function ChatPage() {
           <RotateCcw className="w-3.5 h-3.5" />
           New chat
         </button>
+        <Link
+          href="/admin"
+          title="Knowledge Base Admin"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors px-2.5 py-1.5 rounded-lg hover:bg-accent shrink-0"
+        >
+          <Settings className="w-3.5 h-3.5" />
+          KB Admin
+        </Link>
       </header>
 
       <div className="flex-1 overflow-y-auto">

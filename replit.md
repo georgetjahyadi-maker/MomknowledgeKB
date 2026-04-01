@@ -138,6 +138,21 @@ Utility scripts package. Each script is a `.ts` file in `src/` with a correspond
 - `POST /api/kb/conversations` — Create conversation session → `{ id, createdAt }`
 - `GET /api/kb/conversations/:id/messages` — Fetch conversation history
 - `POST /api/kb/conversations/:id/messages` — `{ message }` → SSE stream of `{type:delta|done|error}` events
+- `GET /api/kb/sources` — List saved source URLs with doc counts
+- `POST /api/kb/sources` — Add a source `{ name, baseUrl, scanDepth }` → source record
+- `DELETE /api/kb/sources/:id` — Remove source entry (not documents)
+- `POST /api/kb/scan-url` — Scan a URL `{ url, depth }` → `{ items: [{url, title, type, sizeBytes, alreadyInKb}] }`
+- `POST /api/kb/ingest` — Ingest documents via SSE `{ urls: [{url, type}], sourceId? }` → SSE progress events
+- `GET /api/kb/documents` — Paginated document list `?search&type&page&limit` → `{ docs, total, totalPages }`
+- `DELETE /api/kb/documents/:id` — Delete document + all derived data (chunks, graph edges)
+
+#### KB Admin UI (`/admin`)
+
+The chat UI includes a KB Admin page at `/admin` (linked from the chat header as "KB Admin"). Features:
+- **Stats bar**: live counts of Documents, Chunks, Graph Nodes, Graph Edges, Last Ingested
+- **Sources tab**: Manage saved source websites; Add Source form (name, URL, depth); Scan button pre-fills Ingest tab; Delete removes source entry only
+- **Ingest tab**: URL + depth scanner; checklist of found pages/PDFs with type badges, file size, "In KB" indicator; Select All/None; Ingest Selected with SSE live progress per document (downloading → extracting → chunking → embedding → graphing → done/error) + overall progress bar
+- **Library tab**: Searchable, paginated document table with type filter; per-row delete with confirmation dialog
 
 #### Important: sharp native binary setup
 

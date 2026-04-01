@@ -1,0 +1,1061 @@
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useLocation } from "wouter";
+import {
+  ArrowLeft,
+  Plus,
+  Trash2,
+  RefreshCw,
+  FileText,
+  Globe,
+  CheckSquare,
+  Square,
+  Loader2,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  AlertTriangle,
+  CheckCircle,
+  XCircle,
+  Download,
+  Filter,
+} from "lucide-react";
+
+const BASE_URL = import.meta.env.BASE_URL ?? "/";
+const apiBase = (() => {
+  const base = BASE_URL.endsWith("/") ? BASE_URL.slice(0, -1) : BASE_URL;
+  return `${base}/api`;
+})();
+
+function api(path: string) {
+  return `${apiBase}${path}`;
+}
+
+interface KbStatus {
+  documentCount: number;
+  chunkCount: number;
+  graphNodeCount: number;
+  graphEdgeCount: number;
+  lastIngestedAt: string | null;
+  status: string;
+}
+
+interface KbSource {
+  id: number;
+  name: string;
+  url: string;
+  defaultDepth: number;
+  lastScannedAt: string | null;
+}
+
+interface DiscoveredResource {
+  url: string;
+  type: "page" | "pdf" | "docx";
+  title?: string;
+  contentLength?: number;
+  alreadyIngested: boolean;
+}
+
+interface KbDocument {
+  id: number;
+  url: string;
+  title: string | null;
+  type: string;
+  lastCrawledAt: string | null;
+  createdAt: string;
+  chunkCount: number;
+}
+
+type Tab = "sources" | "ingest" | "library";
+
+type DocPhase =
+  | "queued"
+  | "downloading"
+  | "extracting"
+  | "chunking"
+  | "embedding"
+  | "graphing"
+  | "done"
+  | "failed";
+
+interface DocStatus {
+  phase: DocPhase;
+  chunkCount?: number;
+  message?: string;
+}
+
+function formatDate(iso: string | null): string {
+  if (!iso) return "Never";
+  return new Date(iso).toLocaleString();
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (bytes == null) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function StatsBar({ status, onRefresh }: { status: KbStatus | null; onRefresh: () => void }) {
+  if (!status) {
+    return (
+      <div className="flex items-center gap-2 px-4 py-3 bg-muted/40 rounded-xl border border-border text-sm text-muted-foreground">
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading stats…
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-4 px-4 py-3 bg-muted/40 rounded-xl border border-border text-sm">
+      <StatPill label="Documents" value={status.documentCount} />
+      <StatPill label="Chunks" value={status.chunkCount} />
+      <StatPill label="Graph Nodes" value={status.graphNodeCount} />
+      <StatPill label="Graph Edges" value={status.graphEdgeCount} />
+      <div className="text-muted-foreground ml-auto flex items-center gap-2">
+        <span>Last Ingested: {formatDate(status.lastIngestedAt)}</span>
+        <button
+          onClick={onRefresh}
+          className="text-muted-foreground hover:text-foreground transition-colors"
+          title="Refresh stats"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StatPill({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-muted-foreground">{label}:</span>
+      <span className="font-semibold text-foreground">{value.toLocaleString()}</span>
+    </div>
+  );
+}
+
+function SourcesTab({
+  onScanSource,
+  refreshSignal,
+}: {
+  onScanSource: (url: string, depth: number) => void;
+  refreshSignal: number;
+}) {
+  const [sources, setSources] = useState<KbSource[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showAdd, setShowAdd] = useState(false);
+  const [addName, setAddName] = useState("");
+  const [addUrl, setAddUrl] = useState("");
+  const [addDepth, setAddDepth] = useState(2);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+
+  const loadSources = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(api("/kb/sources"));
+      if (res.ok) setSources(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSources();
+  }, [loadSources, refreshSignal]);
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    setAddError(null);
+    setAdding(true);
+    try {
+      const res = await fetch(api("/kb/sources"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: addName, url: addUrl, defaultDepth: addDepth }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        setAddError(data.error ?? "Failed to add source");
+        return;
+      }
+      setAddName("");
+      setAddUrl("");
+      setAddDepth(2);
+      setShowAdd(false);
+      loadSources();
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function handleDelete(id: number) {
+    if (!confirm("Remove this source entry? This does not delete ingested documents.")) return;
+    setDeletingId(id);
+    try {
+      await fetch(api(`/kb/sources/${id}`), { method: "DELETE" });
+      setSources((s) => s.filter((src) => src.id !== id));
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold text-foreground">Source Websites</h2>
+        <button
+          onClick={() => setShowAdd((s) => !s)}
+          className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+        >
+          <Plus className="w-4 h-4" />
+          Add Source
+        </button>
+      </div>
+
+      {showAdd && (
+        <form
+          onSubmit={handleAdd}
+          className="border border-border rounded-xl p-4 bg-card space-y-3"
+        >
+          <h3 className="text-sm font-medium text-foreground">New Source</h3>
+          {addError && (
+            <p className="text-xs text-destructive bg-destructive/10 px-3 py-2 rounded-lg">
+              {addError}
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">Name</label>
+              <input
+                value={addName}
+                onChange={(e) => setAddName(e.target.value)}
+                required
+                placeholder="MOM Employment Practices"
+                className="w-full text-sm px-3 py-1.5 rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">Base URL</label>
+              <input
+                value={addUrl}
+                onChange={(e) => setAddUrl(e.target.value)}
+                required
+                type="url"
+                placeholder="https://www.mom.gov.sg/employment-practices"
+                className="w-full text-sm px-3 py-1.5 rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="text-xs text-muted-foreground mb-1 block">Scan Depth</label>
+            <select
+              value={addDepth}
+              onChange={(e) => setAddDepth(parseInt(e.target.value, 10))}
+              className="text-sm px-3 py-1.5 rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20"
+            >
+              <option value={1}>1 — Base page only</option>
+              <option value={2}>2 — One level deep</option>
+              <option value={3}>3 — Two levels deep</option>
+            </select>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="submit"
+              disabled={adding}
+              className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-60 transition-opacity"
+            >
+              {adding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent transition-colors"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground py-8 justify-center">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading sources…
+        </div>
+      ) : sources.length === 0 ? (
+        <div className="text-center text-sm text-muted-foreground py-12 border border-dashed border-border rounded-xl">
+          No sources added yet. Click "Add Source" to get started.
+        </div>
+      ) : (
+        <div className="border border-border rounded-xl overflow-hidden">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border bg-muted/40">
+                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Name</th>
+                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Base URL</th>
+                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Depth</th>
+                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Last Scanned</th>
+                <th className="px-4 py-2.5" />
+              </tr>
+            </thead>
+            <tbody>
+              {sources.map((src) => (
+                <tr key={src.id} className="border-b border-border last:border-0 hover:bg-muted/20">
+                  <td className="px-4 py-3 font-medium text-foreground">{src.name}</td>
+                  <td className="px-4 py-3">
+                    <a
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary hover:underline truncate max-w-xs block"
+                    >
+                      {src.url}
+                    </a>
+                  </td>
+                  <td className="px-4 py-3 text-muted-foreground">{src.defaultDepth}</td>
+                  <td className="px-4 py-3 text-muted-foreground">{formatDate(src.lastScannedAt)}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2 justify-end">
+                      <button
+                        onClick={() => onScanSource(src.url, src.defaultDepth)}
+                        className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-border hover:bg-accent transition-colors"
+                      >
+                        <Search className="w-3 h-3" />
+                        Scan
+                      </button>
+                      <button
+                        onClick={() => handleDelete(src.id)}
+                        disabled={deletingId === src.id}
+                        className="text-destructive hover:text-destructive/80 disabled:opacity-50 transition-colors"
+                        title="Remove source"
+                      >
+                        {deletingId === src.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function IngestTab({
+  prefillUrl,
+  prefillDepth,
+  onClearPrefill,
+  onIngestComplete,
+}: {
+  prefillUrl: string;
+  prefillDepth: number;
+  onClearPrefill: () => void;
+  onIngestComplete: () => void;
+}) {
+  const [url, setUrl] = useState(prefillUrl);
+  const [depth, setDepth] = useState(prefillDepth);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [resources, setResources] = useState<DiscoveredResource[]>([]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [ingesting, setIngesting] = useState(false);
+  const [docStatuses, setDocStatuses] = useState<Map<string, DocStatus>>(new Map());
+  const [overallProgress, setOverallProgress] = useState(0);
+  const [ingestSummary, setIngestSummary] = useState<{
+    total: number;
+    succeeded: number;
+  } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const autoScannedRef = useRef(false);
+
+  useEffect(() => {
+    if (prefillUrl && prefillUrl !== url) {
+      setUrl(prefillUrl);
+      setDepth(prefillDepth);
+      autoScannedRef.current = false;
+    }
+  }, [prefillUrl, prefillDepth]);
+
+  useEffect(() => {
+    if (prefillUrl && !autoScannedRef.current && url === prefillUrl) {
+      autoScannedRef.current = true;
+      doScan(prefillUrl, prefillDepth);
+    }
+  }, [url]);
+
+  useEffect(() => {
+    return () => {
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
+
+  async function doScan(scanUrl: string, scanDepth: number) {
+    setScanError(null);
+    setResources([]);
+    setSelected(new Set());
+    setDocStatuses(new Map());
+    setIngestSummary(null);
+    setScanning(true);
+    onClearPrefill();
+    try {
+      const res = await fetch(api("/kb/scan-url"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: scanUrl, depth: scanDepth }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        setScanError(data.error ?? "Scan failed");
+        return;
+      }
+      const data = await res.json();
+      const found = (data.resources ?? []) as DiscoveredResource[];
+      setResources(found);
+      const newSelected = new Set<number>();
+      found.forEach((item, idx) => {
+        if (!item.alreadyIngested && item.type !== "docx") newSelected.add(idx);
+      });
+      setSelected(newSelected);
+    } catch {
+      setScanError("Scan failed. Check the URL and try again.");
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function handleScan(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!url) return;
+    await doScan(url, depth);
+  }
+
+  function toggleItem(idx: number) {
+    if (resources[idx].type === "docx") return;
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  }
+
+  function selectAll() {
+    setSelected(new Set(resources.map((r, i) => (r.type !== "docx" ? i : -1)).filter((i) => i >= 0)));
+  }
+
+  function selectNone() {
+    setSelected(new Set());
+  }
+
+  async function handleIngest() {
+    if (selected.size === 0) return;
+    setIngesting(true);
+    setIngestSummary(null);
+    setOverallProgress(0);
+
+    const toIngest = Array.from(selected).map((idx) => resources[idx].url);
+    const total = toIngest.length;
+
+    const initStatuses = new Map<string, DocStatus>();
+    toIngest.forEach((u) => initStatuses.set(u, { phase: "queued" }));
+    setDocStatuses(new Map(initStatuses));
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    let doneCount = 0;
+
+    try {
+      const res = await fetch(api("/kb/ingest"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urls: toIngest }),
+        signal: ctrl.signal,
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        setScanError(data.error ?? "Ingest failed");
+        setIngesting(false);
+        return;
+      }
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let evt: Record<string, unknown>;
+          try {
+            evt = JSON.parse(line.slice(6));
+          } catch {
+            continue;
+          }
+
+          const evtType = evt.type as string;
+          const evtUrl = evt.url as string;
+
+          if (evtUrl && ["downloading", "extracting", "chunking", "embedding", "graphing"].includes(evtType)) {
+            setDocStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(evtUrl, { phase: evtType as DocPhase });
+              return next;
+            });
+          } else if (evtType === "done") {
+            doneCount++;
+            setDocStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(evtUrl, { phase: "done", chunkCount: evt.chunkCount as number });
+              return next;
+            });
+            setOverallProgress(doneCount / total);
+          } else if (evtType === "failed") {
+            doneCount++;
+            setDocStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(evtUrl, { phase: "failed", message: evt.message as string });
+              return next;
+            });
+            setOverallProgress(doneCount / total);
+          } else if (evtType === "complete") {
+            setIngestSummary({
+              total,
+              succeeded: doneCount,
+            });
+            setOverallProgress(1);
+            onIngestComplete();
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      setScanError("Ingest connection lost. Some documents may have been processed.");
+    } finally {
+      setIngesting(false);
+      abortRef.current = null;
+    }
+  }
+
+  function phaseLabel(status: DocStatus): string {
+    switch (status.phase) {
+      case "queued": return "Queued";
+      case "downloading": return "Downloading…";
+      case "extracting": return "Extracting…";
+      case "chunking": return "Chunking…";
+      case "embedding": return "Embedding…";
+      case "graphing": return "Building graph…";
+      case "done": return `Done${status.chunkCount != null ? ` (${status.chunkCount} chunks)` : ""}`;
+      case "failed": return `Failed${status.message ? `: ${status.message}` : ""}`;
+    }
+  }
+
+  function phaseColor(status: DocStatus): string {
+    switch (status.phase) {
+      case "done": return "text-green-600";
+      case "failed": return "text-destructive";
+      default: return "text-muted-foreground";
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={handleScan} className="flex items-end gap-3">
+        <div className="flex-1">
+          <label className="text-xs text-muted-foreground mb-1 block">URL to scan</label>
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            required
+            type="url"
+            placeholder="https://www.mom.gov.sg/employment-practices"
+            className="w-full text-sm px-3 py-2 rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+          />
+        </div>
+        <div>
+          <label className="text-xs text-muted-foreground mb-1 block">Depth</label>
+          <select
+            value={depth}
+            onChange={(e) => setDepth(parseInt(e.target.value, 10))}
+            className="text-sm px-3 py-2 rounded-lg border border-border bg-background focus:outline-none"
+          >
+            <option value={1}>1</option>
+            <option value={2}>2</option>
+            <option value={3}>3</option>
+          </select>
+        </div>
+        <button
+          type="submit"
+          disabled={scanning || ingesting}
+          className="flex items-center gap-1.5 text-sm px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-60 transition-opacity"
+        >
+          {scanning ? (
+            <><Loader2 className="w-4 h-4 animate-spin" /> Scanning…</>
+          ) : (
+            <><Search className="w-4 h-4" /> Scan</>
+          )}
+        </button>
+      </form>
+
+      {scanError && (
+        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          {scanError}
+        </div>
+      )}
+
+      {resources.length > 0 && (
+        <>
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-muted-foreground">
+              {resources.length} item{resources.length !== 1 ? "s" : ""} found · {selected.size} selected
+            </span>
+            <div className="flex gap-2">
+              <button
+                onClick={selectAll}
+                className="text-xs px-2.5 py-1 rounded-lg border border-border hover:bg-accent transition-colors"
+              >
+                Select All
+              </button>
+              <button
+                onClick={selectNone}
+                className="text-xs px-2.5 py-1 rounded-lg border border-border hover:bg-accent transition-colors"
+              >
+                None
+              </button>
+            </div>
+          </div>
+
+          <div className="border border-border rounded-xl overflow-hidden">
+            <div className="max-h-80 overflow-y-auto">
+              {resources.map((item, idx) => {
+                const status = docStatuses.get(item.url);
+                const isChecked = selected.has(idx);
+                const isDocx = item.type === "docx";
+                return (
+                  <div
+                    key={idx}
+                    onClick={() => !ingesting && toggleItem(idx)}
+                    className={`flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors ${isDocx ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:bg-muted/20"} ${ingesting ? "cursor-default" : ""}`}
+                  >
+                    <div className="mt-0.5 text-primary shrink-0">
+                      {isDocx ? (
+                        <Square className="w-4 h-4 text-muted-foreground/40" />
+                      ) : isChecked ? (
+                        <CheckSquare className="w-4 h-4" />
+                      ) : (
+                        <Square className="w-4 h-4 text-muted-foreground" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {item.type === "pdf" ? (
+                          <FileText className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                        ) : item.type === "docx" ? (
+                          <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                        )}
+                        <span className="text-sm font-medium text-foreground truncate">
+                          {item.title || item.url}
+                        </span>
+                        {item.alreadyIngested && (
+                          <span className="text-xs bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 px-1.5 py-0.5 rounded-full shrink-0">
+                            In KB
+                          </span>
+                        )}
+                        {isDocx && (
+                          <span className="text-xs bg-muted text-muted-foreground px-1.5 py-0.5 rounded-full shrink-0">
+                            Unsupported
+                          </span>
+                        )}
+                        <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded-full uppercase shrink-0">
+                          {item.type}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground truncate mt-0.5">{item.url}</p>
+                      {item.contentLength != null && (
+                        <p className="text-xs text-muted-foreground">{formatBytes(item.contentLength)}</p>
+                      )}
+                    </div>
+                    {status && (
+                      <div className={`text-xs shrink-0 ${phaseColor(status)}`}>
+                        {status.phase === "done" ? (
+                          <CheckCircle className="w-4 h-4 text-green-600" />
+                        ) : status.phase === "failed" ? (
+                          <XCircle className="w-4 h-4 text-destructive" />
+                        ) : status.phase !== "queued" ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {ingesting && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Ingesting…</span>
+                <span>{Math.round(overallProgress * 100)}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-muted overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-500"
+                  style={{ width: `${Math.round(overallProgress * 100)}%` }}
+                />
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1">
+                {Array.from(selected).map((idx) => {
+                  const resUrl = resources[idx].url;
+                  const status = docStatuses.get(resUrl);
+                  if (!status) return null;
+                  return (
+                    <div key={idx} className="flex items-center gap-2 text-xs">
+                      <span className="truncate flex-1 text-muted-foreground">
+                        {resources[idx].title || resUrl}
+                      </span>
+                      <span className={phaseColor(status)}>{phaseLabel(status)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {ingestSummary && !ingesting && (
+            <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm">
+              <CheckCircle className="w-5 h-5 text-green-600 shrink-0" />
+              <span className="text-green-800 dark:text-green-300">
+                Ingestion complete: {ingestSummary.succeeded} of {ingestSummary.total} documents ingested.
+              </span>
+            </div>
+          )}
+
+          {!ingesting && (
+            <button
+              onClick={handleIngest}
+              disabled={selected.size === 0}
+              className="flex items-center gap-1.5 text-sm px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+            >
+              <Download className="w-4 h-4" />
+              Ingest Selected ({selected.size})
+            </button>
+          )}
+        </>
+      )}
+
+      {!scanning && resources.length === 0 && !scanError && (
+        <div className="text-center text-sm text-muted-foreground py-12 border border-dashed border-border rounded-xl">
+          Enter a URL and click Scan to discover pages and PDFs.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LibraryTab({ refreshSignal }: { refreshSignal: number }) {
+  const [docs, setDocs] = useState<KbDocument[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<"all" | "page" | "pdf">("all");
+  const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const limit = 20;
+
+  const loadDocs = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({
+        page: page.toString(),
+        limit: limit.toString(),
+      });
+      if (search) params.set("q", search);
+      if (typeFilter !== "all") params.set("type", typeFilter);
+      const res = await fetch(api(`/kb/documents?${params}`));
+      if (res.ok) {
+        const data = await res.json();
+        const docsData = data.data ?? data.docs ?? [];
+        const pagination = data.pagination ?? {};
+        setDocs(docsData);
+        setTotal(pagination.total ?? data.total ?? 0);
+        setTotalPages(pagination.totalPages ?? data.totalPages ?? 1);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [page, search, typeFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, typeFilter]);
+
+  useEffect(() => {
+    loadDocs();
+  }, [loadDocs, refreshSignal]);
+
+  async function handleDelete(id: number) {
+    if (
+      !confirm(
+        "Delete this document and all its chunks and graph data? This cannot be undone."
+      )
+    )
+      return;
+    setDeletingId(id);
+    try {
+      await fetch(api(`/kb/documents/${id}`), { method: "DELETE" });
+      loadDocs();
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search documents…"
+            className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50"
+          />
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Filter className="w-4 h-4 text-muted-foreground" />
+          <select
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value as "all" | "page" | "pdf")}
+            className="text-sm px-3 py-2 rounded-lg border border-border bg-background focus:outline-none"
+          >
+            <option value="all">All</option>
+            <option value="page">Pages</option>
+            <option value="pdf">PDFs</option>
+          </select>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground py-8 justify-center">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading documents…
+        </div>
+      ) : docs.length === 0 ? (
+        <div className="text-center text-sm text-muted-foreground py-12 border border-dashed border-border rounded-xl">
+          {search || typeFilter !== "all"
+            ? "No documents match your search."
+            : "No documents in the knowledge base yet."}
+        </div>
+      ) : (
+        <>
+          <div className="text-xs text-muted-foreground">
+            {total} document{total !== 1 ? "s" : ""}
+          </div>
+          <div className="border border-border rounded-xl overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/40">
+                  <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Title</th>
+                  <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Type</th>
+                  <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Chunks</th>
+                  <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Date</th>
+                  <th className="px-4 py-2.5" />
+                </tr>
+              </thead>
+              <tbody>
+                {docs.map((doc) => (
+                  <tr key={doc.id} className="border-b border-border last:border-0 hover:bg-muted/20">
+                    <td className="px-4 py-3">
+                      <a
+                        href={doc.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-foreground hover:text-primary transition-colors"
+                      >
+                        {doc.title || doc.url}
+                      </a>
+                      <p className="text-xs text-muted-foreground truncate max-w-xs">{doc.url}</p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="flex items-center gap-1.5">
+                        {doc.type === "pdf" ? (
+                          <FileText className="w-3.5 h-3.5 text-red-500" />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5 text-blue-500" />
+                        )}
+                        <span className="text-xs text-muted-foreground uppercase">{doc.type}</span>
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">{doc.chunkCount}</td>
+                    <td className="px-4 py-3 text-muted-foreground text-xs">
+                      {formatDate(doc.createdAt)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <button
+                        onClick={() => handleDelete(doc.id)}
+                        disabled={deletingId === doc.id}
+                        className="text-destructive hover:text-destructive/80 disabled:opacity-50 transition-colors"
+                        title="Delete document"
+                      >
+                        {deletingId === doc.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between">
+              <button
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page === 1}
+                className="flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Prev
+              </button>
+              <span className="text-sm text-muted-foreground">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page === totalPages}
+                className="flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
+              >
+                Next
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function AdminPage() {
+  const [, navigate] = useLocation();
+  const [tab, setTab] = useState<Tab>("sources");
+  const [status, setStatus] = useState<KbStatus | null>(null);
+  const [statsRefresh, setStatsRefresh] = useState(0);
+  const [sourcesRefresh, setSourcesRefresh] = useState(0);
+  const [libraryRefresh, setLibraryRefresh] = useState(0);
+
+  const [ingestUrl, setIngestUrl] = useState("");
+  const [ingestDepth, setIngestDepth] = useState(2);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const res = await fetch(api("/kb/status"));
+      if (res.ok) setStatus(await res.json());
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    loadStatus();
+  }, [loadStatus, statsRefresh]);
+
+  useEffect(() => {
+    const id = setInterval(loadStatus, 30000);
+    return () => clearInterval(id);
+  }, [loadStatus]);
+
+  function handleScanSource(url: string, depth: number) {
+    setIngestUrl(url);
+    setIngestDepth(depth);
+    setTab("ingest");
+  }
+
+  function handleIngestComplete() {
+    setStatsRefresh((n) => n + 1);
+    setSourcesRefresh((n) => n + 1);
+    setLibraryRefresh((n) => n + 1);
+  }
+
+  const TABS: { id: Tab; label: string }[] = [
+    { id: "sources", label: "Sources" },
+    { id: "ingest", label: "Ingest" },
+    { id: "library", label: "Library" },
+  ];
+
+  return (
+    <div className="flex flex-col h-screen bg-background">
+      <header className="shrink-0 border-b border-border bg-card/80 backdrop-blur-sm px-4 py-3 flex items-center gap-3 shadow-sm">
+        <button
+          onClick={() => navigate("/")}
+          className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back to Chat
+        </button>
+        <div className="w-px h-5 bg-border" />
+        <h1 className="font-semibold text-foreground text-sm">KB Admin</h1>
+      </header>
+
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-5xl mx-auto px-4 py-6 space-y-6">
+          <StatsBar status={status} onRefresh={() => setStatsRefresh((n) => n + 1)} />
+
+          <div className="flex items-center gap-1 border-b border-border">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                  tab === t.id
+                    ? "border-primary text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div>
+            {tab === "sources" && (
+              <SourcesTab
+                onScanSource={handleScanSource}
+                refreshSignal={sourcesRefresh}
+              />
+            )}
+            {tab === "ingest" && (
+              <IngestTab
+                prefillUrl={ingestUrl}
+                prefillDepth={ingestDepth}
+                onClearPrefill={() => setIngestUrl("")}
+                onIngestComplete={handleIngestComplete}
+              />
+            )}
+            {tab === "library" && (
+              <LibraryTab refreshSignal={libraryRefresh} />
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
