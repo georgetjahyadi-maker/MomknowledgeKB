@@ -1,4 +1,4 @@
-import { pgTable, serial, text, timestamp, integer, real, primaryKey, index } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, integer, real, primaryKey, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { kbChunksTable } from "./kb-chunks";
@@ -31,6 +31,7 @@ export const kbGraphEdgesTable = pgTable("kb_graph_edges", {
   index("kb_graph_edges_from_idx").on(table.fromNodeId),
   index("kb_graph_edges_to_idx").on(table.toNodeId),
   index("kb_graph_edges_source_doc_idx").on(table.sourceDocumentId),
+  uniqueIndex("kb_graph_edges_unique_idx").on(table.fromNodeId, table.toNodeId, table.relationship),
 ]);
 
 export const kbChunkEntitiesTable = pgTable("kb_chunk_entities", {

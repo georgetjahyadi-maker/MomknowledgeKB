@@ -7,6 +7,7 @@ import kbSourcesRouter from "./kb-sources.js";
 import kbScanRouter from "./kb-scan.js";
 import kbIngestRouter from "./kb-ingest.js";
 import kbDocumentsRouter from "./kb-documents.js";
+import kbRegraphRouter from "./kb-regraph.js";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(kbSourcesRouter);
 router.use(kbScanRouter);
 router.use(kbIngestRouter);
 router.use(kbDocumentsRouter);
+router.use(kbRegraphRouter);
 
 export default router;

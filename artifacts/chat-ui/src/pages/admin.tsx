@@ -373,6 +373,11 @@ function IngestTab({
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const autoScannedRef = useRef(false);
+  const [regraphing, setRegraphing] = useState(false);
+  const [regraphLines, setRegraphLines] = useState<string[]>([]);
+  const [regraphProgress, setRegraphProgress] = useState<{ processed: number; total: number } | null>(null);
+  const [regraphDone, setRegraphDone] = useState(false);
+  const regraphAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (prefillUrl && prefillUrl !== url) {
@@ -426,6 +431,75 @@ function IngestTab({
       setScanError("Scan failed. Check the URL and try again.");
     } finally {
       setScanning(false);
+    }
+  }
+
+  async function handleRegraph() {
+    if (regraphing) return;
+    if (!confirm("This will rebuild all entity relationships from every stored document. It may take several minutes. Continue?")) return;
+
+    setRegraphing(true);
+    setRegraphLines([]);
+    setRegraphProgress(null);
+    setRegraphDone(false);
+
+    const ctrl = new AbortController();
+    regraphAbortRef.current = ctrl;
+
+    try {
+      const res = await fetch(api("/kb/regraph"), {
+        method: "POST",
+        signal: ctrl.signal,
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        setRegraphLines([`Error: ${data.error ?? "Re-graph failed"}`]);
+        setRegraphing(false);
+        return;
+      }
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let evt: Record<string, unknown>;
+          try {
+            evt = JSON.parse(line.slice(6));
+          } catch {
+            continue;
+          }
+
+          const evtType = evt.type as string;
+          const msg = (evt.message as string) ?? evtType;
+
+          if (evt.total != null) {
+            setRegraphProgress({ processed: (evt.processed as number) ?? 0, total: evt.total as number });
+          }
+
+          setRegraphLines((prev) => [...prev.slice(-49), msg]);
+
+          if (evtType === "complete") {
+            setRegraphDone(true);
+            onIngestComplete();
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      setRegraphLines((prev) => [...prev, "Connection lost during re-graph."]);
+    } finally {
+      setRegraphing(false);
+      regraphAbortRef.current = null;
     }
   }
 
@@ -572,7 +646,62 @@ function IngestTab({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <div className="border border-border rounded-xl p-4 bg-card space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Re-graph Knowledge Base</h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Rebuild all entity relationships from stored documents using per-chunk extraction.
+            </p>
+          </div>
+          <button
+            onClick={handleRegraph}
+            disabled={regraphing || ingesting}
+            className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {regraphing ? (
+              <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Re-graphing…</>
+            ) : (
+              <><RefreshCw className="w-3.5 h-3.5" /> Re-graph All</>
+            )}
+          </button>
+        </div>
+
+        {(regraphing || regraphLines.length > 0) && (
+          <div className="space-y-2">
+            {regraphProgress && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Documents processed</span>
+                  <span>{regraphProgress.processed} / {regraphProgress.total}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all duration-500"
+                    style={{ width: `${Math.round((regraphProgress.processed / regraphProgress.total) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+            <div className="bg-muted/40 rounded-lg p-3 max-h-40 overflow-y-auto space-y-0.5 font-mono text-xs text-muted-foreground">
+              {regraphLines.map((line, i) => (
+                <div key={i} className="truncate">{line}</div>
+              ))}
+              {regraphing && <div className="animate-pulse">▌</div>}
+            </div>
+            {regraphDone && (
+              <div className="flex items-center gap-2 text-xs text-green-700 dark:text-green-400">
+                <CheckCircle className="w-3.5 h-3.5" />
+                Re-graph complete — graph stats updated above.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-border" />
+
       <form onSubmit={handleScan} className="flex items-end gap-3">
         <div className="flex-1">
           <label className="text-xs text-muted-foreground mb-1 block">URL to scan</label>

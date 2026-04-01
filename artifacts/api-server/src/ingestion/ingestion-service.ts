@@ -39,6 +39,22 @@ export interface IngestionEvent {
   processedUrls?: number;
 }
 
+export type RegraphEventType =
+  | "start"
+  | "merging"
+  | "graphing"
+  | "cross_pass"
+  | "done"
+  | "failed"
+  | "complete";
+
+export interface RegraphEvent {
+  type: RegraphEventType;
+  message?: string;
+  processed?: number;
+  total?: number;
+}
+
 const INGESTION_ADVISORY_LOCK_KEY = BigInt(1_111_111_111);
 
 export async function isIngestionRunning(): Promise<boolean> {
@@ -83,6 +99,25 @@ export async function releaseIngestionLock(client: pg.PoolClient): Promise<void>
   } finally {
     client.release();
   }
+}
+
+async function getOrCreateNode(name: string, type: string, description: string): Promise<number> {
+  const canonical = name.toLowerCase().trim();
+  if (!canonical) throw new Error("Empty entity name");
+
+  const existing = await db
+    .select({ id: kbGraphNodesTable.id })
+    .from(kbGraphNodesTable)
+    .where(eq(kbGraphNodesTable.name, canonical))
+    .limit(1);
+
+  if (existing.length > 0) return existing[0].id;
+
+  const [inserted] = await db
+    .insert(kbGraphNodesTable)
+    .values({ name: canonical, type, description })
+    .returning({ id: kbGraphNodesTable.id });
+  return inserted.id;
 }
 
 async function storeDocument(
@@ -157,67 +192,204 @@ async function storeChunksAndEmbeddings(
   return chunks.length;
 }
 
-async function storeEntityGraph(
-  docId: number,
-  content: string
-): Promise<void> {
-  const result = await extractEntities(content, docId);
-  if (result.entities.length === 0) return;
-
-  const nodeIdMap = new Map<string, number>();
-
-  for (const entity of result.entities) {
-    const existing = await db
-      .select({ id: kbGraphNodesTable.id })
-      .from(kbGraphNodesTable)
-      .where(eq(kbGraphNodesTable.name, entity.name))
-      .limit(1);
-
-    let nodeId: number;
-    if (existing.length > 0) {
-      nodeId = existing[0].id;
-    } else {
-      const [node] = await db
-        .insert(kbGraphNodesTable)
-        .values({
-          name: entity.name,
-          type: entity.type,
-          description: entity.description,
-        })
-        .returning({ id: kbGraphNodesTable.id });
-      nodeId = node.id;
-    }
-    nodeIdMap.set(entity.name, nodeId);
-  }
-
-  for (const rel of result.relationships) {
-    const fromId = nodeIdMap.get(rel.subject);
-    const toId = nodeIdMap.get(rel.object);
-    if (!fromId || !toId) continue;
-
-    await db
-      .insert(kbGraphEdgesTable)
-      .values({
-        fromNodeId: fromId,
-        toNodeId: toId,
-        relationship: rel.predicate,
-        sourceDocumentId: docId,
-      })
-      .onConflictDoNothing();
-  }
-
+async function storeEntityGraphForDoc(docId: number): Promise<void> {
   const docChunks = await db
-    .select({ id: kbChunksTable.id })
+    .select({ id: kbChunksTable.id, content: kbChunksTable.content })
     .from(kbChunksTable)
     .where(eq(kbChunksTable.documentId, docId));
 
   for (const chunk of docChunks) {
+    const result = await extractEntities(chunk.content, docId);
+    if (result.entities.length === 0) continue;
+
+    const nodeIdMap = new Map<string, number>();
+
+    for (const entity of result.entities) {
+      try {
+        const nodeId = await getOrCreateNode(entity.name, entity.type, entity.description ?? "");
+        nodeIdMap.set(entity.name, nodeId);
+      } catch {
+        continue;
+      }
+    }
+
+    for (const rel of result.relationships) {
+      const fromId = nodeIdMap.get(rel.subject);
+      const toId = nodeIdMap.get(rel.object);
+      if (!fromId || !toId || fromId === toId) continue;
+
+      await db
+        .insert(kbGraphEdgesTable)
+        .values({
+          fromNodeId: fromId,
+          toNodeId: toId,
+          relationship: rel.predicate,
+          sourceDocumentId: docId,
+        })
+        .onConflictDoNothing();
+    }
+
     for (const [, nodeId] of nodeIdMap) {
       await db
         .insert(kbChunkEntitiesTable)
         .values({ chunkId: chunk.id, nodeId })
         .onConflictDoNothing();
     }
+  }
+}
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  let dot = 0, normA = 0, normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom === 0 ? 0 : dot / denom;
+}
+
+async function runCrossDocumentRelationshipPass(): Promise<void> {
+  const linkedNodes = await db
+    .selectDistinct({
+      id: kbGraphNodesTable.id,
+      name: kbGraphNodesTable.name,
+      type: kbGraphNodesTable.type,
+      description: kbGraphNodesTable.description,
+    })
+    .from(kbGraphNodesTable)
+    .innerJoin(kbChunkEntitiesTable, eq(kbChunkEntitiesTable.nodeId, kbGraphNodesTable.id));
+
+  if (linkedNodes.length < 2) return;
+
+  const embeddings: Array<{ id: number; type: string; vec: number[] }> = [];
+  for (const node of linkedNodes) {
+    try {
+      const text = node.description
+        ? `${node.name}: ${node.description}`
+        : node.name;
+      const vec = await generateEmbedding(text);
+      embeddings.push({ id: node.id, type: node.type, vec });
+    } catch {
+      continue;
+    }
+  }
+
+  const SIMILARITY_THRESHOLD = 0.88;
+  const MAX_RELATED_PER_NODE = 5;
+  const relatedCountMap = new Map<number, number>();
+
+  for (let i = 0; i < embeddings.length; i++) {
+    const a = embeddings[i];
+    const aCount = relatedCountMap.get(a.id) ?? 0;
+    if (aCount >= MAX_RELATED_PER_NODE) continue;
+
+    for (let j = i + 1; j < embeddings.length; j++) {
+      const b = embeddings[j];
+      if (a.type !== b.type) continue;
+
+      const bCount = relatedCountMap.get(b.id) ?? 0;
+      if (bCount >= MAX_RELATED_PER_NODE) continue;
+
+      const sim = cosineSimilarity(a.vec, b.vec);
+      if (sim >= SIMILARITY_THRESHOLD) {
+        await db
+          .insert(kbGraphEdgesTable)
+          .values({
+            fromNodeId: a.id,
+            toNodeId: b.id,
+            relationship: "RELATED_TO",
+            weight: sim,
+          })
+          .onConflictDoNothing();
+
+        await db
+          .insert(kbGraphEdgesTable)
+          .values({
+            fromNodeId: b.id,
+            toNodeId: a.id,
+            relationship: "RELATED_TO",
+            weight: sim,
+          })
+          .onConflictDoNothing();
+
+        relatedCountMap.set(a.id, (relatedCountMap.get(a.id) ?? 0) + 1);
+        relatedCountMap.set(b.id, (relatedCountMap.get(b.id) ?? 0) + 1);
+
+        if ((relatedCountMap.get(a.id) ?? 0) >= MAX_RELATED_PER_NODE) break;
+      }
+    }
+  }
+}
+
+async function mergeCanonicalNodes(): Promise<void> {
+  const duplicatesResult = await pool.query<{ canonical_name: string; node_ids: number[] }>(`
+    SELECT LOWER(name) as canonical_name, array_agg(id ORDER BY id) as node_ids
+    FROM kb_graph_nodes
+    GROUP BY LOWER(name)
+    HAVING COUNT(*) > 1
+  `);
+
+  for (const row of duplicatesResult.rows) {
+    const [canonicalId, ...dupeIds] = row.node_ids;
+    if (dupeIds.length === 0) continue;
+
+    await pool.query(
+      `UPDATE kb_graph_nodes SET name = LOWER(name) WHERE id = $1`,
+      [canonicalId]
+    );
+
+    await pool.query(
+      `DELETE FROM kb_graph_nodes WHERE id = ANY($1)`,
+      [dupeIds]
+    );
+  }
+
+  await pool.query(`UPDATE kb_graph_nodes SET name = LOWER(name) WHERE name != LOWER(name)`);
+}
+
+export async function runRegraph(onEvent: (event: RegraphEvent) => void): Promise<void> {
+  onEvent({ type: "start", message: "Starting re-graph process" });
+
+  try {
+    onEvent({ type: "merging", message: "Merging duplicate entity nodes and normalising names" });
+    await mergeCanonicalNodes();
+
+    onEvent({ type: "merging", message: "Clearing existing graph links" });
+    await db.delete(kbChunkEntitiesTable);
+    await db.delete(kbGraphEdgesTable);
+
+    const docs = await db
+      .select({ id: kbDocumentsTable.id, url: kbDocumentsTable.url, rawContent: kbDocumentsTable.rawContent })
+      .from(kbDocumentsTable);
+
+    const total = docs.length;
+    onEvent({ type: "graphing", message: `Re-graphing ${total} documents (per-chunk extraction)`, processed: 0, total });
+
+    for (let i = 0; i < docs.length; i++) {
+      const doc = docs[i];
+      if (!doc.rawContent) {
+        onEvent({ type: "graphing", message: `Skipped (no content): ${doc.url}`, processed: i + 1, total });
+        continue;
+      }
+
+      try {
+        await storeEntityGraphForDoc(doc.id);
+        onEvent({ type: "graphing", message: doc.url, processed: i + 1, total });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        onEvent({ type: "graphing", message: `Failed: ${doc.url} — ${msg}`, processed: i + 1, total });
+      }
+    }
+
+    onEvent({ type: "cross_pass", message: "Running cross-document relationship pass (embedding-based clustering)" });
+    await runCrossDocumentRelationshipPass();
+
+    onEvent({ type: "complete", message: "Re-graph complete", processed: total, total });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    onEvent({ type: "failed", message: msg });
+    throw err;
   }
 }
 
@@ -266,7 +438,7 @@ async function ingestSingleUrl(
       const chunkCount = await storeChunksAndEmbeddings(docId, url, text);
 
       onEvent({ type: "graphing", url });
-      await storeEntityGraph(docId, text);
+      await storeEntityGraphForDoc(docId);
 
       onEvent({ type: "done", url, docId, chunkCount });
       return true;
@@ -290,7 +462,7 @@ async function ingestSingleUrl(
       const chunkCount = await storeChunksAndEmbeddings(docId, url, result.page.content);
 
       onEvent({ type: "graphing", url });
-      await storeEntityGraph(docId, result.page.content);
+      await storeEntityGraphForDoc(docId);
 
       onEvent({ type: "done", url, docId, chunkCount });
       return true;
