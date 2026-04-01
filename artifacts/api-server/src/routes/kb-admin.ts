@@ -16,7 +16,7 @@ import {
 import { eq, ilike, or, sql, count, desc, and } from "drizzle-orm";
 import { chunkText } from "../ingestion/chunker.js";
 import { generateEmbedding } from "../ingestion/embedder.js";
-import { extractEntitiesForDocument } from "../ingestion/entity-extractor.js";
+import { storeEntityGraphForDoc } from "../ingestion/ingestion-service.js";
 
 const router: IRouter = Router();
 
@@ -289,7 +289,7 @@ async function ingestDocument(
 
   onProgress("graphing");
   try {
-    await extractEntitiesForDocument(documentId, content, url, chunkIds);
+    await storeEntityGraphForDoc(documentId);
   } catch {
     // graph extraction is best-effort
   }

@@ -192,7 +192,7 @@ async function storeChunksAndEmbeddings(
   return chunks.length;
 }
 
-async function storeEntityGraphForDoc(docId: number): Promise<void> {
+export async function storeEntityGraphForDoc(docId: number): Promise<void> {
   const docChunks = await db
     .select({ id: kbChunksTable.id, content: kbChunksTable.content })
     .from(kbChunksTable)
@@ -324,7 +324,7 @@ async function runCrossDocumentRelationshipPass(): Promise<void> {
 
 async function mergeCanonicalNodes(): Promise<void> {
   const duplicatesResult = await pool.query<{ canonical_name: string; node_ids: number[] }>(`
-    SELECT LOWER(name) as canonical_name, array_agg(id ORDER BY id) as node_ids
+    SELECT LOWER(name) AS canonical_name, array_agg(id ORDER BY id) AS node_ids
     FROM kb_graph_nodes
     GROUP BY LOWER(name)
     HAVING COUNT(*) > 1
@@ -339,12 +339,63 @@ async function mergeCanonicalNodes(): Promise<void> {
       [canonicalId]
     );
 
+    // Transfer kb_chunk_entities: delete rows that would duplicate the canonical (chunk_id, node_id) PK,
+    // then re-point remaining rows to the canonical node.
+    await pool.query(
+      `DELETE FROM kb_chunk_entities
+       WHERE node_id = ANY($1)
+         AND chunk_id IN (
+           SELECT chunk_id FROM kb_chunk_entities WHERE node_id = $2
+         )`,
+      [dupeIds, canonicalId]
+    );
+    await pool.query(
+      `UPDATE kb_chunk_entities SET node_id = $1 WHERE node_id = ANY($2)`,
+      [canonicalId, dupeIds]
+    );
+
+    // Transfer kb_graph_edges from_node_id:
+    // Delete edges that would create duplicates with the canonical node, then update the rest.
+    await pool.query(
+      `DELETE FROM kb_graph_edges e
+       WHERE e.from_node_id = ANY($1)
+         AND EXISTS (
+           SELECT 1 FROM kb_graph_edges e2
+           WHERE e2.from_node_id = $2
+             AND e2.to_node_id = e.to_node_id
+             AND e2.relationship = e.relationship
+         )`,
+      [dupeIds, canonicalId]
+    );
+    await pool.query(
+      `UPDATE kb_graph_edges SET from_node_id = $1 WHERE from_node_id = ANY($2)`,
+      [canonicalId, dupeIds]
+    );
+
+    // Transfer kb_graph_edges to_node_id:
+    await pool.query(
+      `DELETE FROM kb_graph_edges e
+       WHERE e.to_node_id = ANY($1)
+         AND EXISTS (
+           SELECT 1 FROM kb_graph_edges e2
+           WHERE e2.to_node_id = $2
+             AND e2.from_node_id = e.from_node_id
+             AND e2.relationship = e.relationship
+         )`,
+      [dupeIds, canonicalId]
+    );
+    await pool.query(
+      `UPDATE kb_graph_edges SET to_node_id = $1 WHERE to_node_id = ANY($2)`,
+      [canonicalId, dupeIds]
+    );
+
     await pool.query(
       `DELETE FROM kb_graph_nodes WHERE id = ANY($1)`,
       [dupeIds]
     );
   }
 
+  // Normalise remaining nodes whose names contain uppercase characters.
   await pool.query(`UPDATE kb_graph_nodes SET name = LOWER(name) WHERE name != LOWER(name)`);
 }
 
@@ -527,6 +578,14 @@ export async function runIngestion(
       .where(eq(kbIngestionRunsTable.id, runId));
 
     await updateSourceUrlLastScanned(urls);
+
+    // Run cross-document relationship pass for the whole batch once all docs are processed.
+    try {
+      await runCrossDocumentRelationshipPass();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[WARN] Cross-document relationship pass failed: ${msg}`);
+    }
 
     onEvent({ type: "complete", url: "", processedUrls: urls.length, totalUrls: urls.length });
   } catch (err) {
