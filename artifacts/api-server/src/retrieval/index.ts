@@ -1,7 +1,7 @@
 import { embedQuery } from "./query-embedder.js";
 import { keywordSearch, type KeywordResult } from "./keyword-retrieval.js";
 import { vectorSearch } from "./vector-retrieval.js";
-import { graphExpand } from "./graph-expansion.js";
+import { graphExpand, lookupQueryNodes } from "./graph-expansion.js";
 import { rerank } from "./reranker.js";
 import { preprocessQuery } from "./query-preprocessor.js";
 import { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats } from "./types.js";
@@ -20,7 +20,6 @@ function mergeKeywordResults(resultSets: KeywordResult[][]): KeywordResult[] {
       }
     }
   }
-  // Reassign rank after merge so the reranker's RRF scoring is correct
   return [...best.values()]
     .sort((a, b) => b.bm25Score - a.bm25Score)
     .map((r, idx) => ({ ...r, rank: idx + 1 }));
@@ -44,7 +43,13 @@ export async function retrieve(
 
   const totalStart = performance.now();
 
-  // Phase 0: embed + keyword in parallel — always fast (~300ms)
+  // Fire preprocessQuery immediately so it runs in parallel with Phase 0+1.
+  // It extracts regulatory entities from the query which we use to seed the
+  // graph directly, bypassing the BM25 bottleneck.
+  const preprocessStartMs = performance.now();
+  const preprocessPromise = preprocessQuery(query, 2500);
+
+  // Phase 0: embed + keyword in parallel
   const phase0Start = performance.now();
   const [queryEmbedding, originalKeywordResults] = await Promise.all([
     embedQuery(query),
@@ -57,21 +62,28 @@ export async function retrieve(
   const vectorResults = await vectorSearch(queryEmbedding, vectorTopK);
   const vectorMs = Math.round(performance.now() - vectorStart);
 
-  // Phase 1.5: Conditional query expansion.
-  // Only triggered when BM25 returns nothing — this is a clear sign of a
-  // vocabulary gap between the user's conversational language and the KB's
-  // regulatory terminology. Haiku translates the scenario into 3 MOM-specific
-  // search strings and re-runs BM25 for each. The extra latency only occurs
-  // in the failure path where the user would otherwise get "insufficient info".
+  // Collect preprocessResult with a fixed 1500ms absolute deadline from retrieve()
+  // start. This ensures preprocessQuery (typically 800-1200ms with Haiku) always
+  // wins the race when Phase 0+1 is fast, instead of using a relative timer that
+  // can fire at the same moment Haiku resolves. The 1500ms cap keeps worst-case
+  // retrieval bounded. Falls back to raw n-gram matching if Haiku is too slow.
+  // Either way the preprocessPromise remains alive for the BM25 fallback path.
+  const absoluteGraceMs = Math.max(0, 1500 - (performance.now() - totalStart));
+  const preprocessResultForSeed = await Promise.race([
+    preprocessPromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), absoluteGraceMs)),
+  ]);
+  const preprocessMs = Math.round(performance.now() - preprocessStartMs);
+
+  // Phase 1.5: BM25 fallback — only if keyword search returned nothing.
+  // Awaits the full preprocessResult (the promise is shared, so if it already
+  // resolved above it's instant; otherwise we wait here in the failure path
+  // where latency is less critical).
   let keywordResults = originalKeywordResults;
-  let preprocessMs: number | undefined;
   let expandedQueryCount = 0;
 
   if (originalKeywordResults.length === 0) {
-    const preprocessStart = performance.now();
-    const preprocessResult = await preprocessQuery(query, 5000);
-    preprocessMs = Math.round(performance.now() - preprocessStart);
-
+    const preprocessResult = await preprocessPromise;
     if (preprocessResult && preprocessResult.queries.length > 0) {
       expandedQueryCount = preprocessResult.queries.length;
       const expandedKwResults = await Promise.all(
@@ -82,6 +94,8 @@ export async function retrieve(
   }
 
   // Phase 2: graph expansion + rerank
+
+  // Chunk-based seeds from top BM25 + vector results
   const seedChunkIds = [
     ...new Set([
       ...keywordResults.slice(0, 8).map((r) => r.id),
@@ -94,8 +108,22 @@ export async function retrieve(
     ...vectorResults.map((r) => r.id),
   ];
 
+  // Query-driven seeds: look up graph nodes matching the query entities directly.
+  // This ensures topic-specific nodes (e.g. "paternity leave") are always in the
+  // seed set even if BM25/vector surfaced general overview documents as top results.
+  // Uses LLM entities if they arrived within the grace window, raw n-grams otherwise.
+  const directSeedNodeIds = await lookupQueryNodes(
+    query,
+    preprocessResultForSeed?.entities ?? []
+  );
+
   const graphStart = performance.now();
-  const { chunks: graphResults, trace: graphTrace } = await graphExpand(seedChunkIds, allFoundIds, graphMaxResults);
+  const { chunks: graphResults, trace: graphTrace } = await graphExpand(
+    seedChunkIds,
+    allFoundIds,
+    graphMaxResults,
+    directSeedNodeIds
+  );
   const graphMs = Math.round(performance.now() - graphStart);
 
   const rerankStart = performance.now();
@@ -119,9 +147,11 @@ export async function retrieve(
       sectionHeading: c.sectionHeading,
     }));
 
+  const querySeededNodeCount = directSeedNodeIds.length;
+
   const stats: RetrievalStats = {
     timings: {
-      ...(preprocessMs !== undefined ? { preprocessMs } : {}),
+      preprocessMs,
       embedAndKeywordMs,
       vectorMs,
       graphMs,
@@ -134,6 +164,7 @@ export async function retrieve(
       graph: graphResults.length,
       final: chunks.length,
       ...(expandedQueryCount > 0 ? { expandedQueryCount } : {}),
+      ...(querySeededNodeCount > 0 ? { querySeededNodeCount } : {}),
     },
     topScore: chunks.length > 0 ? Math.round(chunks[0].finalScore * 1000) / 1000 : 0,
     graphTrace,

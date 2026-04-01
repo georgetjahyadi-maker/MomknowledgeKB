@@ -44,6 +44,7 @@ export interface GraphTrace {
   neighborNodes: GraphTraceNode[];
   edges: GraphTraceEdge[];
   expandedChunkCount: number;
+  querySeededNodeCount?: number;
 }
 
 export interface RetrievalStats {
@@ -54,6 +55,7 @@ export interface RetrievalStats {
     graph: number;
     final: number;
     expandedQueryCount?: number;
+    querySeededNodeCount?: number;
   };
   topScore: number;
   graphTrace?: GraphTrace;
