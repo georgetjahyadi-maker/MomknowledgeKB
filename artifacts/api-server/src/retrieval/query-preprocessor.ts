@@ -6,8 +6,11 @@ export interface PreprocessResult {
 }
 
 const SYSTEM_PROMPT = `You are a Singapore employment law expert. Given a user query, return a JSON object with:
-- "queries": array of 3 search strings using MOM/Employment Act regulatory vocabulary
+- "queries": array of 3 SHORT search strings (2-4 words each) using MOM/Employment Act regulatory vocabulary. Each query must be concise and target a single concept so that BM25 full-text search can find matching documents. Do NOT write long sentences — short keyword phrases only.
 - "entities": array of 3 key regulatory terms
+
+Examples of good queries: ["paternity leave eligibility", "government-paid paternity leave", "father leave entitlement"]
+Examples of bad queries (too long, will fail): ["paternity leave eligibility requirements for fathers employed in Singapore"]
 
 Respond with raw JSON only. No explanation.`;
 
