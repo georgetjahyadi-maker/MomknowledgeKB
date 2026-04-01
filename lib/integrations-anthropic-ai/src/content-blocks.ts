@@ -1,4 +1,9 @@
-import type { ContentBlockParam, DocumentBlockParam, MessageParam } from "@anthropic-ai/sdk/resources/messages";
+import type {
+  ContentBlockParam,
+  DocumentBlockParam,
+  ImageBlockParam,
+  MessageParam,
+} from "@anthropic-ai/sdk/resources/messages";
 import { anthropic } from "./client.js";
 
 export type { ContentBlockParam, MessageParam };
@@ -9,6 +14,21 @@ export function makePdfDocumentBlock(base64Data: string): ContentBlockParam {
     source: {
       type: "base64",
       media_type: "application/pdf",
+      data: base64Data,
+    },
+  };
+  return block;
+}
+
+export function makeImageBlock(
+  base64Data: string,
+  mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" = "image/png"
+): ContentBlockParam {
+  const block: ImageBlockParam = {
+    type: "image",
+    source: {
+      type: "base64",
+      media_type: mediaType,
       data: base64Data,
     },
   };
@@ -39,7 +59,13 @@ export async function createVisionMessage(params: {
     ],
   });
 
-  const block = message.content[0];
-  if (block.type !== "text") return { text: null };
-  return { text: block.text.trim() || null };
+  const textParts: string[] = [];
+  for (const block of message.content) {
+    if (block.type === "text" && block.text.trim()) {
+      textParts.push(block.text.trim());
+    }
+  }
+
+  const combined = textParts.join("\n\n");
+  return { text: combined.length > 0 ? combined : null };
 }
