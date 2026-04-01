@@ -25,8 +25,14 @@ const updateSourceSchema = z.object({
 });
 
 function sourcePrefixCondition(sourceUrl: string) {
-  const prefix = sourceUrl.endsWith("/") ? sourceUrl : sourceUrl + "/";
-  return or(eq(kbDocumentsTable.url, sourceUrl), like(kbDocumentsTable.url, prefix + "%"));
+  try {
+    const parsed = new URL(sourceUrl);
+    const hostPrefix = `${parsed.protocol}//${parsed.host}/`;
+    return like(kbDocumentsTable.url, hostPrefix + "%");
+  } catch {
+    const prefix = sourceUrl.endsWith("/") ? sourceUrl : sourceUrl + "/";
+    return or(eq(kbDocumentsTable.url, sourceUrl), like(kbDocumentsTable.url, prefix + "%"));
+  }
 }
 
 router.get("/kb/sources", async (req, res) => {
