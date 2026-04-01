@@ -40,12 +40,10 @@ export async function extractTextViaVision(
   pdfUrl: string
 ): Promise<VisionExtractionResult | null> {
   let pageImages: Buffer[] = [];
-  let tmpDir: string | null = null;
 
   try {
     const rendered = await renderPdfPages(buffer);
     pageImages = rendered.images;
-    tmpDir = null;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`  [WARN] PDF rendering failed for ${pdfUrl}: ${msg}`);
