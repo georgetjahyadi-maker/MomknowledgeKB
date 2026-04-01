@@ -420,11 +420,24 @@ export async function runRegraph(onEvent: (event: RegraphEvent) => void): Promis
     for (let i = 0; i < docs.length; i++) {
       const doc = docs[i];
       if (!doc.rawContent) {
-        onEvent({ type: "graphing", message: `Skipped (no content): ${doc.url}`, processed: i + 1, total });
+        onEvent({ type: "graphing", message: `Skipped (no stored content): ${doc.url}`, processed: i + 1, total });
         continue;
       }
 
       try {
+        // If a document somehow lost its chunks (e.g. partial failure), rebuild them
+        // from stored rawContent before running entity extraction.
+        const chunkCount = await db
+          .select({ count: sql<number>`COUNT(*)` })
+          .from(kbChunksTable)
+          .where(eq(kbChunksTable.documentId, doc.id))
+          .then((rows) => Number(rows[0]?.count ?? 0));
+
+        if (chunkCount === 0 && doc.rawContent) {
+          onEvent({ type: "graphing", message: `Re-chunking (no chunks): ${doc.url}`, processed: i + 1, total });
+          await storeChunksAndEmbeddings(doc.id, doc.url, doc.rawContent);
+        }
+
         await storeEntityGraphForDoc(doc.id);
         onEvent({ type: "graphing", message: doc.url, processed: i + 1, total });
       } catch (err) {
