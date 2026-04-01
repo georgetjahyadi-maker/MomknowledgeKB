@@ -127,8 +127,8 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
             icon: <Zap className="w-3 h-3" />,
             ms: timings.preprocessMs,
             detail: expanded
-              ? `${counts.expandedQueryCount} queries generated · parallel`
-              : "skipped · parallel",
+              ? `${counts.expandedQueryCount} queries generated · on BM25 miss`
+              : "skipped (BM25 found results)",
             parallel: true,
           },
         ]

@@ -20,7 +20,10 @@ function mergeKeywordResults(resultSets: KeywordResult[][]): KeywordResult[] {
       }
     }
   }
-  return [...best.values()].sort((a, b) => b.bm25Score - a.bm25Score);
+  // Reassign rank after merge so the reranker's RRF scoring is correct
+  return [...best.values()]
+    .sort((a, b) => b.bm25Score - a.bm25Score)
+    .map((r, idx) => ({ ...r, rank: idx + 1 }));
 }
 
 export async function retrieve(
