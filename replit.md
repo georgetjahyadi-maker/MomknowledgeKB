@@ -101,14 +101,16 @@ Utility scripts package. Each script is a `.ts` file in `src/` with a correspond
 
 #### GraphRAG Ingestion Pipeline
 
-Run with: `pnpm --filter @workspace/scripts run ingest`
-
 - `src/crawl.ts` — BFS web crawler: starts at `https://www.mom.gov.sg/employment-practices`, follows links up to MAX_DEPTH=4, handles both HTML pages and PDFs (saves raw bytes for extraction), 1s delay between requests
 - `src/pdf-extractor.ts` — Extracts text from PDF buffers using `pdf-parse`
 - `src/chunker.ts` — Splits text into ~400-word chunks with 80-word overlap for context continuity
 - `src/embedder.ts` — Generates 384-dim embeddings using `@xenova/transformers` (Xenova/all-MiniLM-L6-v2, runs locally, no external API)
 - `src/entity-extractor.ts` — Calls Claude Haiku via Anthropic integration to extract entities (Topic, Policy, PassType, Requirement, Sector) and relationships (APPLIES_TO, REQUIRES, EXEMPTS, SUPERSEDES, LINKED_TO, PART_OF) from text
-- `src/ingest.ts` — Orchestrates the full pipeline: crawl → deduplicate (SHA-256 content_hash) → chunk → embed → extract entities → persist to PostgreSQL
+- `src/ingest.ts` — Full pipeline: crawl HTML → deduplicate (SHA-256 content_hash) → chunk → embed → entity-extract → build knowledge graph. Run via `pnpm --filter @workspace/scripts run ingest`
+- `src/targeted-ingest.ts` — Fetches specific URL list and runs the full pipeline; used to add individual missing pages
+- `src/pdf-ingest.ts` — Re-fetches all stored HTML pages, discovers PDF links, downloads & processes PDFs not yet in the DB. Includes recovery logic for PDFs saved but not yet chunked. Run via `pnpm --filter @workspace/scripts run pdf:ingest`
+
+**Current knowledge base (as of last ingest):** 140 documents (93 HTML pages + 47 PDFs), 512 chunks, 1320 graph nodes, 1471 edges, 5465 chunk-entity links.
 
 #### GraphRAG Database Schema (`lib/db/src/schema/`)
 
