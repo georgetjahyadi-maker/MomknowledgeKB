@@ -65,6 +65,13 @@ interface KbDocument {
   chunkCount: number;
 }
 
+interface KbSourceStats {
+  docCount: number;
+  pageCount: number;
+  pdfCount: number;
+  lastIngestedAt: string | null;
+}
+
 type Tab = "sources" | "ingest" | "library";
 
 type DocPhase =
@@ -132,12 +139,319 @@ function StatPill({ label, value }: { label: string; value: number }) {
   );
 }
 
+function SourceDetailPanel({
+  source,
+  onScanSource,
+  onIngestComplete,
+}: {
+  source: KbSource;
+  onScanSource: (url: string, depth: number) => void;
+  onIngestComplete: () => void;
+}) {
+  const [stats, setStats] = useState<KbSourceStats | null>(null);
+  const [docs, setDocs] = useState<KbDocument[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [reingesting, setReingesting] = useState(false);
+  const [reingestProgress, setReingestProgress] = useState(0);
+  const [reingestDocStatuses, setReingestDocStatuses] = useState<Map<string, DocStatus>>(new Map());
+  const [reingestSummary, setReingestSummary] = useState<{ total: number; succeeded: number } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const LIMIT = 10;
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [statsRes, docsRes] = await Promise.all([
+        fetch(api(`/kb/sources/${source.id}`)),
+        fetch(api(`/kb/sources/${source.id}/documents?page=${page}&limit=${LIMIT}`)),
+      ]);
+      if (statsRes.ok) {
+        const d = await statsRes.json();
+        setStats({
+          docCount: d.docCount ?? 0,
+          pageCount: d.pageCount ?? 0,
+          pdfCount: d.pdfCount ?? 0,
+          lastIngestedAt: d.lastIngestedAt ?? null,
+        });
+      }
+      if (docsRes.ok) {
+        const d = await docsRes.json();
+        setDocs(d.data ?? []);
+        setTotal(d.pagination?.total ?? 0);
+        setTotalPages(d.pagination?.totalPages ?? 1);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [source.id, page]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    return () => { if (abortRef.current) abortRef.current.abort(); };
+  }, []);
+
+  async function handleReingest() {
+    if (reingesting) return;
+    if (!confirm(`Re-ingest all ${total} documents from this source? Each document will be re-fetched and re-processed. This may take several minutes.`)) return;
+
+    setReingesting(true);
+    setReingestSummary(null);
+    setReingestProgress(0);
+    setReingestDocStatuses(new Map());
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    let doneCount = 0;
+    let totalCount = total;
+
+    try {
+      const res = await fetch(api(`/kb/sources/${source.id}/reingest`), {
+        method: "POST",
+        signal: ctrl.signal,
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        alert(data.error ?? "Re-ingest failed");
+        setReingesting(false);
+        return;
+      }
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let evt: Record<string, unknown>;
+          try { evt = JSON.parse(line.slice(6)); } catch { continue; }
+
+          const evtType = evt.type as string;
+          const evtUrl = evt.url as string;
+
+          if (evt.totalUrls != null) totalCount = evt.totalUrls as number;
+
+          if (evtUrl && ["downloading", "extracting", "chunking", "embedding", "graphing"].includes(evtType)) {
+            setReingestDocStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(evtUrl, { phase: evtType as DocPhase });
+              return next;
+            });
+          } else if (evtType === "done") {
+            doneCount++;
+            setReingestDocStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(evtUrl, { phase: "done", chunkCount: evt.chunkCount as number });
+              return next;
+            });
+            setReingestProgress(doneCount / Math.max(totalCount, 1));
+          } else if (evtType === "failed") {
+            doneCount++;
+            setReingestDocStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(evtUrl, { phase: "failed", message: evt.message as string });
+              return next;
+            });
+            setReingestProgress(doneCount / Math.max(totalCount, 1));
+          } else if (evtType === "complete") {
+            setReingestSummary({ total: totalCount, succeeded: doneCount });
+            setReingestProgress(1);
+            onIngestComplete();
+            loadData();
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+    } finally {
+      setReingesting(false);
+      abortRef.current = null;
+    }
+  }
+
+  function reingestPhaseLabel(status: DocStatus): string {
+    switch (status.phase) {
+      case "queued": return "Queued";
+      case "downloading": return "Downloading…";
+      case "extracting": return "Extracting…";
+      case "chunking": return "Chunking…";
+      case "embedding": return "Embedding…";
+      case "graphing": return "Building graph…";
+      case "done": return `Done${status.chunkCount != null ? ` (${status.chunkCount} chunks)` : ""}`;
+      case "failed": return `Failed${status.message ? `: ${status.message}` : ""}`;
+    }
+  }
+
+  return (
+    <div className="border-t border-border bg-muted/20 px-4 py-4 space-y-4">
+      {stats && (
+        <div className="flex flex-wrap gap-4 text-sm">
+          <span className="text-muted-foreground">
+            <span className="font-medium text-foreground">{stats.docCount}</span> documents
+            ({stats.pageCount} pages, {stats.pdfCount} PDFs)
+          </span>
+          <span className="text-muted-foreground">Last ingested: {formatDate(stats.lastIngestedAt)}</span>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2">
+        <button
+          onClick={() => onScanSource(source.url, source.defaultDepth)}
+          disabled={reingesting}
+          className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
+        >
+          <Search className="w-3.5 h-3.5" />
+          Rescan for New Content
+        </button>
+        <button
+          onClick={handleReingest}
+          disabled={reingesting || total === 0}
+          className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
+        >
+          {reingesting ? (
+            <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Re-ingesting…</>
+          ) : (
+            <><RefreshCw className="w-3.5 h-3.5" /> Re-ingest All</>
+          )}
+        </button>
+      </div>
+
+      {reingesting && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span>Re-ingesting…</span>
+            <span>{Math.round(reingestProgress * 100)}%</span>
+          </div>
+          <div className="h-2 rounded-full bg-muted overflow-hidden">
+            <div
+              className="h-full rounded-full bg-primary transition-all duration-500"
+              style={{ width: `${Math.round(reingestProgress * 100)}%` }}
+            />
+          </div>
+          <div className="max-h-32 overflow-y-auto space-y-1">
+            {Array.from(reingestDocStatuses.entries()).map(([url, status]) => (
+              <div key={url} className="flex items-center gap-2 text-xs">
+                <span className="truncate flex-1 text-muted-foreground">{url.split("/").pop() || url}</span>
+                <span className={
+                  status.phase === "done" ? "text-green-600" :
+                  status.phase === "failed" ? "text-destructive" :
+                  "text-muted-foreground"
+                }>
+                  {reingestPhaseLabel(status)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {reingestSummary && !reingesting && (
+        <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm">
+          <CheckCircle className="w-4 h-4 text-green-600 shrink-0" />
+          <span className="text-green-800 dark:text-green-300">
+            Re-ingestion complete: {reingestSummary.succeeded} of {reingestSummary.total} documents updated.
+          </span>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground py-4 justify-center">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading documents…
+        </div>
+      ) : docs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No documents found for this source.</p>
+      ) : (
+        <>
+          <div className="border border-border rounded-lg overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/40">
+                  <th className="text-left px-3 py-2 font-medium text-muted-foreground">Title / URL</th>
+                  <th className="text-left px-3 py-2 font-medium text-muted-foreground">Type</th>
+                  <th className="text-left px-3 py-2 font-medium text-muted-foreground">Chunks</th>
+                  <th className="text-left px-3 py-2 font-medium text-muted-foreground">Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {docs.map((doc) => (
+                  <tr key={doc.id} className="border-b border-border last:border-0 hover:bg-muted/10">
+                    <td className="px-3 py-2 max-w-xs">
+                      <a
+                        href={doc.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-foreground hover:text-primary transition-colors line-clamp-1 text-sm"
+                      >
+                        {doc.title || doc.url.split("/").pop() || doc.url}
+                      </a>
+                      <p className="text-xs text-muted-foreground truncate">{doc.url}</p>
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className="flex items-center gap-1">
+                        {doc.type === "pdf" ? (
+                          <FileText className="w-3 h-3 text-red-500" />
+                        ) : (
+                          <Globe className="w-3 h-3 text-blue-500" />
+                        )}
+                        <span className="text-xs text-muted-foreground uppercase">{doc.type}</span>
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-muted-foreground text-sm">{doc.chunkCount}</td>
+                    <td className="px-3 py-2 text-muted-foreground text-xs">{formatDate(doc.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between">
+              <button
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page === 1}
+                className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+              <span className="text-xs text-muted-foreground">
+                Page {page} of {totalPages} ({total} docs total)
+              </span>
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={page === totalPages}
+                className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function SourcesTab({
   onScanSource,
   refreshSignal,
+  onIngestComplete,
 }: {
   onScanSource: (url: string, depth: number) => void;
   refreshSignal: number;
+  onIngestComplete: () => void;
 }) {
   const [sources, setSources] = useState<KbSource[]>([]);
   const [loading, setLoading] = useState(true);
@@ -148,6 +462,7 @@ function SourcesTab({
   const [addError, setAddError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
 
   const loadSources = useCallback(async () => {
     setLoading(true);
@@ -194,6 +509,7 @@ function SourcesTab({
     try {
       await fetch(api(`/kb/sources/${id}`), { method: "DELETE" });
       setSources((s) => s.filter((src) => src.id !== id));
+      if (expandedId === id) setExpandedId(null);
     } finally {
       setDeletingId(null);
     }
@@ -288,59 +604,60 @@ function SourcesTab({
         </div>
       ) : (
         <div className="border border-border rounded-xl overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border bg-muted/40">
-                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Name</th>
-                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Base URL</th>
-                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Depth</th>
-                <th className="text-left px-4 py-2.5 font-medium text-muted-foreground">Last Scanned</th>
-                <th className="px-4 py-2.5" />
-              </tr>
-            </thead>
-            <tbody>
-              {sources.map((src) => (
-                <tr key={src.id} className="border-b border-border last:border-0 hover:bg-muted/20">
-                  <td className="px-4 py-3 font-medium text-foreground">{src.name}</td>
-                  <td className="px-4 py-3">
-                    <a
-                      href={src.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline truncate max-w-xs block"
-                    >
-                      {src.url}
-                    </a>
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">{src.defaultDepth}</td>
-                  <td className="px-4 py-3 text-muted-foreground">{formatDate(src.lastScannedAt)}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2 justify-end">
-                      <button
-                        onClick={() => onScanSource(src.url, src.defaultDepth)}
-                        className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg border border-border hover:bg-accent transition-colors"
-                      >
-                        <Search className="w-3 h-3" />
-                        Scan
-                      </button>
-                      <button
-                        onClick={() => handleDelete(src.id)}
-                        disabled={deletingId === src.id}
-                        className="text-destructive hover:text-destructive/80 disabled:opacity-50 transition-colors"
-                        title="Remove source"
-                      >
-                        {deletingId === src.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {sources.map((src) => (
+            <div key={src.id} className="border-b border-border last:border-0">
+              <div
+                className="flex items-center gap-3 px-4 py-3 hover:bg-muted/20 cursor-pointer select-none"
+                onClick={() => setExpandedId(expandedId === src.id ? null : src.id)}
+              >
+                <ChevronRight
+                  className={`w-4 h-4 text-muted-foreground transition-transform shrink-0 ${
+                    expandedId === src.id ? "rotate-90" : ""
+                  }`}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="font-medium text-foreground text-sm">{src.name}</div>
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="text-xs text-primary hover:underline truncate block max-w-sm"
+                  >
+                    {src.url}
+                  </a>
+                </div>
+                <div className="text-xs text-muted-foreground shrink-0">Depth: {src.defaultDepth}</div>
+                <div className="text-xs text-muted-foreground shrink-0 hidden md:block">
+                  {formatDate(src.lastScannedAt)}
+                </div>
+                <div
+                  className="flex items-center gap-2 shrink-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    onClick={() => handleDelete(src.id)}
+                    disabled={deletingId === src.id}
+                    className="text-destructive hover:text-destructive/80 disabled:opacity-50 transition-colors"
+                    title="Remove source"
+                  >
+                    {deletingId === src.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+              {expandedId === src.id && (
+                <SourceDetailPanel
+                  source={src}
+                  onScanSource={onScanSource}
+                  onIngestComplete={onIngestComplete}
+                />
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -1087,7 +1404,7 @@ function LibraryTab({ refreshSignal }: { refreshSignal: number }) {
 
 export default function AdminPage() {
   const [, navigate] = useLocation();
-  const [tab, setTab] = useState<Tab>("sources");
+  const [tab, setTab] = useState<Tab>("library");
   const [status, setStatus] = useState<KbStatus | null>(null);
   const [statsRefresh, setStatsRefresh] = useState(0);
   const [sourcesRefresh, setSourcesRefresh] = useState(0);
@@ -1169,6 +1486,7 @@ export default function AdminPage() {
               <SourcesTab
                 onScanSource={handleScanSource}
                 refreshSignal={sourcesRefresh}
+                onIngestComplete={handleIngestComplete}
               />
             )}
             {tab === "ingest" && (

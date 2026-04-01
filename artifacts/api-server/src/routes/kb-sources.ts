@@ -1,7 +1,12 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
-import { kbSourceUrlsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { kbSourceUrlsTable, kbDocumentsTable } from "@workspace/db";
+import { eq, or, like, count, sql, desc } from "drizzle-orm";
+import {
+  runIngestion,
+  tryAcquireIngestionLock,
+  releaseIngestionLock,
+} from "../ingestion/ingestion-service.js";
 import { z } from "zod";
 
 const router: IRouter = Router();
@@ -18,6 +23,11 @@ const updateSourceSchema = z.object({
   defaultDepth: z.number().int().min(0).max(10).optional(),
 });
 
+function sourcePrefixCondition(sourceUrl: string) {
+  const prefix = sourceUrl.endsWith("/") ? sourceUrl : sourceUrl + "/";
+  return or(eq(kbDocumentsTable.url, sourceUrl), like(kbDocumentsTable.url, prefix + "%"));
+}
+
 router.get("/kb/sources", async (req, res) => {
   try {
     const sources = await db
@@ -28,6 +38,180 @@ router.get("/kb/sources", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to list KB sources");
     res.status(500).json({ error: "Failed to list sources" });
+  }
+});
+
+router.get("/kb/sources/:id", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "Invalid source ID" });
+    return;
+  }
+
+  try {
+    const [source] = await db
+      .select()
+      .from(kbSourceUrlsTable)
+      .where(eq(kbSourceUrlsTable.id, id))
+      .limit(1);
+
+    if (!source) {
+      res.status(404).json({ error: "Source not found" });
+      return;
+    }
+
+    const [stats] = await db
+      .select({
+        total: count(),
+        pageCount: sql<number>`COUNT(*) FILTER (WHERE type = 'page')::int`,
+        pdfCount: sql<number>`COUNT(*) FILTER (WHERE type = 'pdf')::int`,
+        lastIngestedAt: sql<string | null>`MAX(last_crawled_at)`,
+      })
+      .from(kbDocumentsTable)
+      .where(sourcePrefixCondition(source.url));
+
+    res.json({
+      ...source,
+      docCount: stats?.total ?? 0,
+      pageCount: stats?.pageCount ?? 0,
+      pdfCount: stats?.pdfCount ?? 0,
+      lastIngestedAt: stats?.lastIngestedAt ?? null,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to get KB source");
+    res.status(500).json({ error: "Failed to get source" });
+  }
+});
+
+router.get("/kb/sources/:id/documents", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "Invalid source ID" });
+    return;
+  }
+
+  const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10));
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "20"), 10)));
+  const offset = (page - 1) * limit;
+
+  try {
+    const [source] = await db
+      .select({ url: kbSourceUrlsTable.url })
+      .from(kbSourceUrlsTable)
+      .where(eq(kbSourceUrlsTable.id, id))
+      .limit(1);
+
+    if (!source) {
+      res.status(404).json({ error: "Source not found" });
+      return;
+    }
+
+    const condition = sourcePrefixCondition(source.url);
+
+    const [totalResult] = await db
+      .select({ total: count() })
+      .from(kbDocumentsTable)
+      .where(condition);
+
+    const total = totalResult?.total ?? 0;
+
+    const docs = await db
+      .select({
+        id: kbDocumentsTable.id,
+        url: kbDocumentsTable.url,
+        title: kbDocumentsTable.title,
+        type: kbDocumentsTable.type,
+        lastCrawledAt: kbDocumentsTable.lastCrawledAt,
+        createdAt: kbDocumentsTable.createdAt,
+        chunkCount: sql<number>`(
+          SELECT COUNT(*)::int FROM kb_chunks WHERE document_id = ${kbDocumentsTable.id}
+        )`,
+      })
+      .from(kbDocumentsTable)
+      .where(condition)
+      .orderBy(desc(kbDocumentsTable.createdAt))
+      .limit(limit)
+      .offset(offset);
+
+    res.json({
+      data: docs,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to list source documents");
+    res.status(500).json({ error: "Failed to list source documents" });
+  }
+});
+
+router.post("/kb/sources/:id/reingest", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "Invalid source ID" });
+    return;
+  }
+
+  try {
+    const [source] = await db
+      .select()
+      .from(kbSourceUrlsTable)
+      .where(eq(kbSourceUrlsTable.id, id))
+      .limit(1);
+
+    if (!source) {
+      res.status(404).json({ error: "Source not found" });
+      return;
+    }
+
+    const docs = await db
+      .select({ url: kbDocumentsTable.url })
+      .from(kbDocumentsTable)
+      .where(sourcePrefixCondition(source.url))
+      .orderBy(kbDocumentsTable.url);
+
+    if (docs.length === 0) {
+      res.status(400).json({ error: "No documents linked to this source" });
+      return;
+    }
+
+    const urls = docs.map((d) => d.url);
+
+    const lockClient = await tryAcquireIngestionLock();
+    if (!lockClient) {
+      res.status(409).json({ error: "An ingestion job is already running" });
+      return;
+    }
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+
+    const sendEvent = (data: object) => {
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      await runIngestion(urls, (event) => {
+        sendEvent(event);
+      });
+    } catch (err: unknown) {
+      req.log.error({ err }, "Re-ingestion failed");
+      sendEvent({ type: "error", message: "Re-ingestion failed unexpectedly" });
+    } finally {
+      await releaseIngestionLock(lockClient);
+      res.end();
+    }
+  } catch (err) {
+    req.log.error({ err }, "Failed to start re-ingestion");
+    if (!res.headersSent) {
+      res.status(500).json({ error: "Failed to start re-ingestion" });
+    }
   }
 });
 
@@ -131,5 +315,16 @@ router.delete("/kb/sources/:id", async (req, res) => {
     res.status(500).json({ error: "Failed to delete source" });
   }
 });
+
+export async function seedDefaultSources(): Promise<void> {
+  await db
+    .insert(kbSourceUrlsTable)
+    .values({
+      name: "MOM Employment Practices",
+      url: "https://www.mom.gov.sg/employment-practices",
+      defaultDepth: 2,
+    })
+    .onConflictDoNothing();
+}
 
 export default router;
