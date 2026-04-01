@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { kbSourceUrlsTable, kbDocumentsTable } from "@workspace/db";
-import { eq, or, like, count, sql, desc } from "drizzle-orm";
+import { eq, or, and, like, isNull, count, sql, desc } from "drizzle-orm";
 import {
   runIngestion,
   tryAcquireIngestionLock,
@@ -24,15 +24,15 @@ const updateSourceSchema = z.object({
   defaultDepth: z.number().int().min(0).max(10).optional(),
 });
 
-function sourcePrefixCondition(sourceUrl: string) {
-  try {
-    const parsed = new URL(sourceUrl);
-    const hostPrefix = `${parsed.protocol}//${parsed.host}/`;
-    return like(kbDocumentsTable.url, hostPrefix + "%");
-  } catch {
-    const prefix = sourceUrl.endsWith("/") ? sourceUrl : sourceUrl + "/";
-    return or(eq(kbDocumentsTable.url, sourceUrl), like(kbDocumentsTable.url, prefix + "%"));
-  }
+function sourcePrefixCondition(sourceId: number, sourceUrl: string) {
+  const prefix = sourceUrl.endsWith("/") ? sourceUrl : sourceUrl + "/";
+  return or(
+    eq(kbDocumentsTable.sourceId, sourceId),
+    and(
+      isNull(kbDocumentsTable.sourceId),
+      or(eq(kbDocumentsTable.url, sourceUrl), like(kbDocumentsTable.url, prefix + "%"))
+    )
+  );
 }
 
 router.get("/kb/sources", async (req, res) => {
@@ -75,7 +75,7 @@ router.get("/kb/sources/:id", async (req, res) => {
         lastIngestedAt: sql<string | null>`MAX(last_crawled_at)`,
       })
       .from(kbDocumentsTable)
-      .where(sourcePrefixCondition(source.url));
+      .where(sourcePrefixCondition(source.id, source.url));
 
     res.json({
       ...source,
@@ -103,7 +103,7 @@ router.get("/kb/sources/:id/documents", async (req, res) => {
 
   try {
     const [source] = await db
-      .select({ url: kbSourceUrlsTable.url })
+      .select({ id: kbSourceUrlsTable.id, url: kbSourceUrlsTable.url })
       .from(kbSourceUrlsTable)
       .where(eq(kbSourceUrlsTable.id, id))
       .limit(1);
@@ -113,7 +113,7 @@ router.get("/kb/sources/:id/documents", async (req, res) => {
       return;
     }
 
-    const condition = sourcePrefixCondition(source.url);
+    const condition = sourcePrefixCondition(source.id, source.url);
 
     const [totalResult] = await db
       .select({ total: count() })
@@ -177,7 +177,7 @@ router.post("/kb/sources/:id/reingest", async (req, res) => {
     const docs = await db
       .select({ url: kbDocumentsTable.url })
       .from(kbDocumentsTable)
-      .where(sourcePrefixCondition(source.url))
+      .where(sourcePrefixCondition(source.id, source.url))
       .orderBy(kbDocumentsTable.url);
 
     if (docs.length === 0) {
@@ -216,7 +216,7 @@ router.post("/kb/sources/:id/reingest", async (req, res) => {
     try {
       await runIngestion(urls, (event) => {
         sendEvent(event);
-      });
+      }, source.id);
     } catch (err: unknown) {
       req.log.error({ err }, "Re-ingestion failed");
       sendEvent({ type: "error", message: "Re-ingestion failed unexpectedly" });

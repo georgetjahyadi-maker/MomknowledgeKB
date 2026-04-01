@@ -10,6 +10,7 @@ export const kbDocumentsTable = pgTable("kb_documents", {
   contentHash: text("content_hash"),
   rawContent: text("raw_content"),
   pageCount: integer("page_count"),
+  sourceId: integer("source_id"),
   lastCrawledAt: timestamp("last_crawled_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

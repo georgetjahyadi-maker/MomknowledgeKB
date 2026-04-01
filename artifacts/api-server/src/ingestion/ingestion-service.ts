@@ -120,34 +120,66 @@ async function getOrCreateNode(name: string, type: string, description: string):
   return inserted.id;
 }
 
+async function detectSourceId(url: string): Promise<number | null> {
+  try {
+    const docParsed = new URL(url);
+    const sources = await db
+      .select({ id: kbSourceUrlsTable.id, url: kbSourceUrlsTable.url })
+      .from(kbSourceUrlsTable);
+
+    const sameHost = sources.filter((s) => {
+      try { return new URL(s.url).host === docParsed.host; } catch { return false; }
+    });
+
+    if (sameHost.length === 0) return null;
+
+    if (sameHost.length === 1) return sameHost[0].id;
+
+    const pathMatches = sameHost
+      .filter((s) => {
+        try { return docParsed.pathname.startsWith(new URL(s.url).pathname); } catch { return false; }
+      })
+      .sort((a, b) => new URL(b.url).pathname.length - new URL(a.url).pathname.length);
+
+    return pathMatches.length > 0 ? pathMatches[0].id : null;
+  } catch {
+    return null;
+  }
+}
+
 async function storeDocument(
   url: string,
   title: string,
   type: "page" | "pdf",
   rawContent: string,
-  pageCount?: number
+  pageCount?: number,
+  sourceId?: number | null
 ): Promise<number> {
   const contentHash = crypto.createHash("sha256").update(rawContent).digest("hex");
+  const resolvedSourceId = sourceId !== undefined ? sourceId : await detectSourceId(url);
 
   const existing = await db
-    .select({ id: kbDocumentsTable.id })
+    .select({ id: kbDocumentsTable.id, sourceId: kbDocumentsTable.sourceId })
     .from(kbDocumentsTable)
     .where(eq(kbDocumentsTable.url, url))
     .limit(1);
 
   if (existing.length > 0) {
     const docId = existing[0].id;
+    const updateFields: Record<string, unknown> = {
+      title,
+      type,
+      contentHash,
+      rawContent,
+      pageCount,
+      lastCrawledAt: new Date(),
+      updatedAt: new Date(),
+    };
+    if (resolvedSourceId != null) updateFields.sourceId = resolvedSourceId;
+
     await db
       .update(kbDocumentsTable)
-      .set({
-        title,
-        type,
-        contentHash,
-        rawContent,
-        pageCount,
-        lastCrawledAt: new Date(),
-        updatedAt: new Date(),
-      })
+      .set(updateFields)
       .where(eq(kbDocumentsTable.id, docId));
     await db.delete(kbChunksTable).where(eq(kbChunksTable.documentId, docId));
     return docId;
@@ -162,6 +194,7 @@ async function storeDocument(
       contentHash,
       rawContent,
       pageCount,
+      sourceId: resolvedSourceId ?? undefined,
       lastCrawledAt: new Date(),
     })
     .returning({ id: kbDocumentsTable.id });
@@ -459,7 +492,8 @@ export async function runRegraph(onEvent: (event: RegraphEvent) => void): Promis
 
 async function ingestSingleUrl(
   url: string,
-  onEvent: (event: IngestionEvent) => void
+  onEvent: (event: IngestionEvent) => void,
+  sourceId?: number | null
 ): Promise<boolean> {
   try {
     onEvent({ type: "downloading", url });
@@ -496,7 +530,7 @@ async function ingestSingleUrl(
       const title = url.split("/").pop() ?? url;
 
       onEvent({ type: "chunking", url });
-      const docId = await storeDocument(url, title, "pdf", text, pageCount);
+      const docId = await storeDocument(url, title, "pdf", text, pageCount, sourceId);
 
       onEvent({ type: "embedding", url });
       const chunkCount = await storeChunksAndEmbeddings(docId, url, text);
@@ -520,7 +554,7 @@ async function ingestSingleUrl(
       }
 
       onEvent({ type: "chunking", url });
-      const docId = await storeDocument(url, result.page.title, "page", result.page.content);
+      const docId = await storeDocument(url, result.page.title, "page", result.page.content, undefined, sourceId);
 
       onEvent({ type: "embedding", url });
       const chunkCount = await storeChunksAndEmbeddings(docId, url, result.page.content);
@@ -540,7 +574,8 @@ async function ingestSingleUrl(
 
 export async function runIngestion(
   urls: string[],
-  onEvent: (event: IngestionEvent) => void
+  onEvent: (event: IngestionEvent) => void,
+  sourceId?: number | null
 ): Promise<void> {
   const [inserted] = await db
     .insert(kbIngestionRunsTable)
@@ -565,7 +600,7 @@ export async function runIngestion(
           docsIngested++;
         }
         onEvent({ ...evt, processedUrls: i + 1, totalUrls: urls.length });
-      });
+      }, sourceId);
 
       if (success) {
         await db
