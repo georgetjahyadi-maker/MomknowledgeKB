@@ -7,7 +7,7 @@ import {
   kbGraphEdgesTable,
   kbChunkEntitiesTable,
 } from "@workspace/db";
-import { eq, and, isNull } from "drizzle-orm";
+import { eq, and, count } from "drizzle-orm";
 import { downloadPdf } from "./crawl.js";
 import { extractTextViaVision } from "./vision-extractor.js";
 import { chunkText } from "./chunker.js";
@@ -51,6 +51,14 @@ function derivePdfTitle(url: string): string {
     .trim();
 }
 
+async function getChunkCount(documentId: number): Promise<number> {
+  const [result] = await db
+    .select({ n: count(kbChunksTable.id) })
+    .from(kbChunksTable)
+    .where(eq(kbChunksTable.documentId, documentId));
+  return result?.n ?? 0;
+}
+
 async function upsertPdfDocument(
   url: string,
   title: string,
@@ -62,16 +70,22 @@ async function upsertPdfDocument(
   const contentHash = hashContent(content);
 
   const existing = await db
-    .select({ id: kbDocumentsTable.id, contentHash: kbDocumentsTable.contentHash, rawContent: kbDocumentsTable.rawContent })
+    .select({ id: kbDocumentsTable.id, rawContent: kbDocumentsTable.rawContent })
     .from(kbDocumentsTable)
     .where(eq(kbDocumentsTable.url, url))
     .limit(1);
 
   if (existing.length > 0) {
     const existingDoc = existing[0];
-    if (existingDoc.rawContent && existingDoc.rawContent.trim().length > 50) {
-      console.log(`    [SKIP] Already ingested with content — skipping`);
-      return { id: existingDoc.id, isNew: false };
+    const hasContent = existingDoc.rawContent && existingDoc.rawContent.trim().length > 50;
+
+    if (hasContent) {
+      const chunkCount = await getChunkCount(existingDoc.id);
+      if (chunkCount > 0) {
+        console.log(`    [SKIP] Already ingested with content and ${chunkCount} chunk(s) — skipping`);
+        return { id: existingDoc.id, isNew: false };
+      }
+      console.log(`    [RESUME] Has content but 0 chunks — will re-create chunks`);
     }
 
     await db
@@ -233,6 +247,21 @@ async function main() {
     const filename = url.split("/").pop()!;
     console.log(`[${i + 1}/${IMAGE_ONLY_PDFS.length}] ${filename}`);
     console.log(`  Source: ${sourcePageUrl}`);
+
+    const existingDoc = await db
+      .select({ id: kbDocumentsTable.id, rawContent: kbDocumentsTable.rawContent })
+      .from(kbDocumentsTable)
+      .where(eq(kbDocumentsTable.url, url))
+      .limit(1);
+
+    if (existingDoc.length > 0 && existingDoc[0].rawContent && existingDoc[0].rawContent.trim().length > 50) {
+      const chunkCount = await getChunkCount(existingDoc[0].id);
+      if (chunkCount > 0) {
+        console.log(`  [SKIP] Already fully ingested (doc id=${existingDoc[0].id}, ${chunkCount} chunks) — skipping download\n`);
+        continue;
+      }
+      console.log(`  [RESUME] Has content but missing chunks — will re-process`);
+    }
 
     console.log(`  Downloading...`);
     const buffer = await downloadPdf(url);

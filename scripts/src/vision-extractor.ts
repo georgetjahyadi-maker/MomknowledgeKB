@@ -1,4 +1,8 @@
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import {
+  makePdfDocumentBlock,
+  makeTextBlock,
+  createVisionMessage,
+} from "@workspace/integrations-anthropic-ai";
 
 const EXTRACTION_PROMPT = `You are processing a Singapore Ministry of Manpower (MOM) employment practices document.
 
@@ -27,44 +31,22 @@ export async function extractTextViaVision(
   const base64Data = buffer.toString("base64");
 
   try {
-    const message = await anthropic.messages.create({
+    const result = await createVisionMessage({
       model: "claude-sonnet-4-6",
-      max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: [
-            {
-              type: "document",
-              source: {
-                type: "base64",
-                media_type: "application/pdf",
-                data: base64Data,
-              },
-            } as never,
-            {
-              type: "text",
-              text: EXTRACTION_PROMPT,
-            },
-          ],
-        },
+      maxTokens: 4096,
+      contentBlocks: [
+        makePdfDocumentBlock(base64Data),
+        makeTextBlock(EXTRACTION_PROMPT),
       ],
     });
 
-    const block = message.content[0];
-    if (block.type !== "text") {
-      console.warn(`  [WARN] Unexpected response type for ${pdfUrl}`);
-      return null;
-    }
-
-    const text = block.text.trim();
-    if (!text || text.length < 20) {
-      console.warn(`  [WARN] Extracted text too short for ${pdfUrl}`);
+    if (!result.text || result.text.length < 20) {
+      console.warn(`  [WARN] Vision extraction returned empty content for ${pdfUrl}`);
       return null;
     }
 
     const pageCount = await estimatePageCount(buffer);
-    return { text, pageCount };
+    return { text: result.text, pageCount };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`  [WARN] Vision extraction failed for ${pdfUrl}: ${msg}`);

@@ -16,7 +16,7 @@ function normalizeEntityName(name: string): string {
 }
 
 async function processChunks(documentId: number, content: string, url: string): Promise<number[]> {
-  const chunks = chunkText(content, url);
+  const chunks = chunkText(content);
   const chunkIds: number[] = [];
 
   for (const chunk of chunks) {
