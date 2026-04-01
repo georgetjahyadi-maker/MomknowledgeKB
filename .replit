@@ -26,3 +26,8 @@ timeoutMs = 20000
 
 [nix]
 channel = "stable-25_05"
+
+[userenv]
+
+[userenv.shared]
+MIGRATION_TOKEN = "bc4711b6f4532f2851d301f406c9cb393f8e4d745d0191bea044779f542b9f15"
