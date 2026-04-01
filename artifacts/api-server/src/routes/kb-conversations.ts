@@ -6,18 +6,20 @@ import {
   kbMessagesTable,
   type MessageSource,
 } from "@workspace/db";
-import { eq, asc, sql, desc } from "drizzle-orm";
+import { eq, asc, desc } from "drizzle-orm";
 import {
   retrieve,
   synthesizeAnswerStream,
   extractSources,
   type ConversationTurn,
 } from "../retrieval/index.js";
+import { SUPPORTED_MODELS, DEFAULT_MODEL, type SupportedModel } from "../retrieval/synthesizer.js";
 
 const router: IRouter = Router();
 
 const MessageBodySchema = z.object({
   message: z.string().min(1).max(4000),
+  model: z.enum(SUPPORTED_MODELS).optional(),
 });
 
 router.post("/kb/conversations", async (req, res) => {
@@ -80,7 +82,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
     return;
   }
 
-  const { message } = parsed.data;
+  const { message, model = DEFAULT_MODEL } = parsed.data;
 
   await db.insert(kbMessagesTable).values({
     conversationId: id,
@@ -138,6 +140,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
           retrieval: stats,
           llmMs: 0,
           totalMs: stats.timings.totalRetrievalMs,
+          model,
         },
       });
       res.end();
@@ -149,7 +152,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
     let fullAnswer = "";
     const llmStart = performance.now();
 
-    for await (const delta of synthesizeAnswerStream(message, chunks, history)) {
+    for await (const delta of synthesizeAnswerStream(message, chunks, history, model as SupportedModel)) {
       fullAnswer += delta;
       sendEvent({ type: "delta", text: delta });
     }
@@ -177,6 +180,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
         retrieval: stats,
         llmMs,
         totalMs: stats.timings.totalRetrievalMs + llmMs,
+        model,
       },
     });
     res.end();

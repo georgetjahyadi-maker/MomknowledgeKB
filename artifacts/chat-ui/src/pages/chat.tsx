@@ -19,6 +19,13 @@ import {
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 
+type Model = "claude-sonnet-4-6" | "claude-haiku-4-5";
+
+const MODELS: { id: Model; label: string; description: string }[] = [
+  { id: "claude-sonnet-4-6", label: "Sonnet", description: "Accurate · Slower" },
+  { id: "claude-haiku-4-5", label: "Haiku", description: "Fast · Lighter" },
+];
+
 interface Source {
   title?: string;
   url: string;
@@ -45,6 +52,7 @@ interface PerfStats {
   retrieval: RetrievalStats;
   llmMs: number;
   totalMs: number;
+  model?: string;
 }
 
 interface Message {
@@ -89,9 +97,13 @@ function barPct(ms: number, maxMs: number) {
   return Math.min(100, Math.round((ms / Math.max(maxMs, 1)) * 100));
 }
 
+function modelLabel(modelId?: string) {
+  return MODELS.find((m) => m.id === modelId)?.label ?? modelId ?? "Unknown";
+}
+
 function PerfPanel({ stats }: { stats: PerfStats }) {
   const [open, setOpen] = useState(false);
-  const { retrieval, llmMs, totalMs } = stats;
+  const { retrieval, llmMs, totalMs, model } = stats;
   const { timings, counts } = retrieval;
 
   const maxMs = Math.max(
@@ -129,10 +141,10 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
       detail: `${counts.final} final chunks`,
     },
     {
-      label: "LLM generation",
+      label: `LLM (${modelLabel(model)})`,
       icon: <Zap className="w-3 h-3" />,
       ms: llmMs,
-      detail: `claude-sonnet-4-6`,
+      detail: model,
     },
   ];
 
@@ -140,18 +152,18 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
     <div className="mt-1 rounded-xl border border-border bg-muted/40 overflow-hidden text-xs">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted/60 transition-colors text-muted-foreground"
+        className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted/60 transition-colors"
       >
-        <div className="flex items-center gap-1.5 font-medium flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <Clock className="w-3 h-3 text-primary" />
-          <span className="text-foreground">
+          <span className="text-foreground font-medium">
             {totalMs < 1000 ? `${totalMs} ms` : `${(totalMs / 1000).toFixed(1)} s`} total
           </span>
           <span className="text-muted-foreground">
-            · {timings.totalRetrievalMs} ms retrieval · {llmMs} ms LLM
+            · {timings.totalRetrievalMs} ms retrieval · {llmMs} ms LLM ({modelLabel(model)})
           </span>
         </div>
-        {open ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
+        {open ? <ChevronUp className="w-3 h-3 shrink-0 text-muted-foreground" /> : <ChevronDown className="w-3 h-3 shrink-0 text-muted-foreground" />}
       </button>
 
       {open && (
@@ -173,7 +185,7 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
                   <div className="flex items-center gap-1.5 text-muted-foreground">
                     {row.icon}
                     <span>{row.label}</span>
-                    {row.detail && (
+                    {row.detail && row.detail !== row.label && (
                       <span className="text-muted-foreground/60">({row.detail})</span>
                     )}
                   </div>
@@ -215,7 +227,7 @@ function CitationCard({ source, index }: { source: Source; index: number }) {
             href={source.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="group flex items-center gap-1 font-medium text-foreground hover:text-primary transition-colors truncate"
+            className="group flex items-center gap-1 font-medium text-foreground hover:text-primary transition-colors"
           >
             <span className="truncate">
               {source.sectionHeading || source.title || hostname}
@@ -309,6 +321,7 @@ function MessageBubble({ message }: { message: Message }) {
 }
 
 export default function ChatPage() {
+  const [model, setModel] = useState<Model>("claude-sonnet-4-6");
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -380,7 +393,7 @@ export default function ChatPage() {
         const res = await fetch(`${apiBase}/kb/conversations/${conversationId}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text.trim() }),
+          body: JSON.stringify({ message: text.trim(), model }),
           signal: ctrl.signal,
         });
 
@@ -454,9 +467,7 @@ export default function ChatPage() {
         } else {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === assistantMsgId && m.streaming
-                ? { ...m, streaming: false }
-                : m
+              m.id === assistantMsgId && m.streaming ? { ...m, streaming: false } : m
             )
           );
         }
@@ -474,7 +485,7 @@ export default function ChatPage() {
         abortRef.current = null;
       }
     },
-    [isLoading, conversationId, apiBase]
+    [isLoading, conversationId, apiBase, model]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -489,21 +500,46 @@ export default function ChatPage() {
 
   return (
     <div className="flex flex-col h-screen bg-background">
-      <header className="shrink-0 border-b border-border bg-card/80 backdrop-blur-sm px-4 py-3 flex items-center justify-between shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shadow-sm">
+      <header className="shrink-0 border-b border-border bg-card/80 backdrop-blur-sm px-4 py-3 flex items-center gap-3 shadow-sm">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shadow-sm shrink-0">
             <BookOpen className="w-4 h-4 text-primary-foreground" />
           </div>
-          <div>
-            <h1 className="font-semibold text-foreground text-sm leading-tight">MOM Employment Practices</h1>
+          <div className="min-w-0">
+            <h1 className="font-semibold text-foreground text-sm leading-tight truncate">
+              MOM Employment Practices
+            </h1>
             <p className="text-xs text-muted-foreground">Knowledge Base Assistant</p>
           </div>
         </div>
+
+        <div className="flex items-center gap-1 bg-muted rounded-lg p-0.5 shrink-0">
+          {MODELS.map((m) => (
+            <button
+              key={m.id}
+              onClick={() => setModel(m.id)}
+              title={m.description}
+              className={`relative px-3 py-1.5 rounded-md text-xs font-medium transition-all duration-150 ${
+                model === m.id
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {m.label}
+              {model === m.id && m.id === "claude-haiku-4-5" && (
+                <span className="absolute -top-1.5 -right-1 text-[9px] bg-green-500 text-white rounded-full px-1 leading-tight font-semibold">
+                  Fast
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
         <button
           onClick={handleReset}
           disabled={isEmpty && !isLoading}
           title="New conversation"
-          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2.5 py-1.5 rounded-lg hover:bg-accent"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2.5 py-1.5 rounded-lg hover:bg-accent shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           New chat

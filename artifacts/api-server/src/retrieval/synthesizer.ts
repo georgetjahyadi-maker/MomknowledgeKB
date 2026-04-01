@@ -1,6 +1,10 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 import { RetrievedChunk, QuerySource } from "./types.js";
 
+export const SUPPORTED_MODELS = ["claude-sonnet-4-6", "claude-haiku-4-5"] as const;
+export type SupportedModel = (typeof SUPPORTED_MODELS)[number];
+export const DEFAULT_MODEL: SupportedModel = "claude-sonnet-4-6";
+
 const SYSTEM_PROMPT = `You are a knowledgeable assistant specializing in Singapore employment law and practices from the Ministry of Manpower (MOM).
 
 Answer the user's question based ONLY on the provided context passages below. Do not use outside knowledge or make up information.
@@ -49,7 +53,8 @@ function extractSources(chunks: RetrievedChunk[]): QuerySource[] {
 export async function synthesizeAnswer(
   question: string,
   chunks: RetrievedChunk[],
-  history: ConversationTurn[] = []
+  history: ConversationTurn[] = [],
+  model: SupportedModel = DEFAULT_MODEL
 ): Promise<{ answer: string; sources: QuerySource[] }> {
   const contextBlock = buildContextBlock(chunks);
 
@@ -65,7 +70,7 @@ export async function synthesizeAnswer(
   });
 
   const response = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
+    model,
     max_tokens: 1024,
     system: SYSTEM_PROMPT,
     messages,
@@ -80,7 +85,8 @@ export async function synthesizeAnswer(
 export async function* synthesizeAnswerStream(
   question: string,
   chunks: RetrievedChunk[],
-  history: ConversationTurn[] = []
+  history: ConversationTurn[] = [],
+  model: SupportedModel = DEFAULT_MODEL
 ): AsyncGenerator<string> {
   const contextBlock = buildContextBlock(chunks);
 
@@ -96,7 +102,7 @@ export async function* synthesizeAnswerStream(
   });
 
   const stream = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
+    model,
     max_tokens: 1024,
     system: SYSTEM_PROMPT,
     messages,
