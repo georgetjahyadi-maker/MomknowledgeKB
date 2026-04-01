@@ -10,7 +10,7 @@ import {
   kbChunkEntitiesTable,
 } from "@workspace/db";
 import { eq, inArray, and, isNull } from "drizzle-orm";
-import { downloadPdf } from "./crawl.js";
+import { downloadPdf, normalizeUrl, isPdfUrl } from "./crawl.js";
 import { extractPdfText } from "./pdf-extractor.js";
 import { chunkText } from "./chunker.js";
 import { generateEmbedding } from "./embedder.js";
@@ -30,22 +30,6 @@ function hashContent(content: string): string {
 
 function normalizeEntityName(name: string): string {
   return name.toLowerCase().replace(/\s+/g, " ").trim();
-}
-
-function normalizeUrl(url: string, baseUrl: string): string | null {
-  try {
-    const parsed = new URL(url, baseUrl);
-    if (parsed.hostname !== "www.mom.gov.sg") return null;
-    parsed.hash = "";
-    parsed.search = "";
-    return parsed.href;
-  } catch {
-    return null;
-  }
-}
-
-function isPdfUrl(url: string): boolean {
-  return url.toLowerCase().endsWith(".pdf") || url.toLowerCase().includes(".pdf?");
 }
 
 function derivePdfTitle(url: string, pageTitle?: string): string {
@@ -400,8 +384,9 @@ async function main() {
     .filter((d) => d.content && !ingestedDocs.find((nd) => nd.id === d.id))
     .map((d) => ({ id: d.id, content: d.content!, url: d.url! }));
 
-  if (unchunkedRecovered.length > 0) {
-    console.log(`\nRecovery: found ${unchunkedRecovered.length} PDFs saved but not yet embedded — adding to queue.`);
+  const recoveredCount = unchunkedRecovered.length;
+  if (recoveredCount > 0) {
+    console.log(`\nRecovery: found ${recoveredCount} PDFs saved but not yet embedded — adding to processing queue.`);
     ingestedDocs.push(...unchunkedRecovered);
   }
 
@@ -470,12 +455,14 @@ async function main() {
     }
   }
 
+  const newlyIngested = ingestedDocs.length - recoveredCount;
   console.log("\n=== PDF Ingestion Complete ===");
-  console.log(`PDFs found:    ${allFoundPdfUrls.length}`);
-  console.log(`PDFs ingested: ${ingestedDocs.length}`);
-  console.log(`PDFs skipped:  ${skippedAlready + skipCount}`);
-  console.log(`PDFs failed:   ${failCount}`);
-  console.log(`Chunks created: ${totalChunksCreated}`);
+  console.log(`PDFs discovered:        ${allFoundPdfUrls.length} (across ${storedPages.length} pages)`);
+  console.log(`PDFs newly ingested:    ${newlyIngested}`);
+  console.log(`PDFs recovered (embed): ${recoveredCount}`);
+  console.log(`PDFs skipped (current): ${skippedAlready + skipCount}`);
+  console.log(`PDFs failed:            ${failCount}`);
+  console.log(`Chunks created:         ${totalChunksCreated}`);
   console.log(`Finished: ${new Date().toISOString()}`);
   process.exit(0);
 }

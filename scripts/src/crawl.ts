@@ -19,7 +19,7 @@ export interface CrawledPdf {
   buffer: Buffer;
 }
 
-function normalizeUrl(url: string, baseUrl: string): string | null {
+export function normalizeUrl(url: string, baseUrl: string): string | null {
   try {
     const parsed = new URL(url, baseUrl);
     if (parsed.hostname !== "www.mom.gov.sg") return null;
@@ -40,7 +40,7 @@ function isEmploymentPracticesUrl(url: string): boolean {
   }
 }
 
-function isPdfUrl(url: string): boolean {
+export function isPdfUrl(url: string): boolean {
   return url.toLowerCase().endsWith(".pdf") || url.toLowerCase().includes(".pdf?");
 }
 
