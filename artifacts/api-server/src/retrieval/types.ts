@@ -18,6 +18,7 @@ export interface QuerySource {
 }
 
 export interface RetrievalTimings {
+  preprocessMs?: number;
   embedAndKeywordMs: number;
   vectorMs: number;
   graphMs: number;
@@ -32,6 +33,7 @@ export interface RetrievalStats {
     vector: number;
     graph: number;
     final: number;
+    expandedQueryCount?: number;
   };
   topScore: number;
 }

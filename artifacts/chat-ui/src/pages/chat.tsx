@@ -35,6 +35,7 @@ interface Source {
 }
 
 interface RetrievalTimings {
+  preprocessMs?: number;
   embedAndKeywordMs: number;
   vectorMs: number;
   graphMs: number;
@@ -44,7 +45,7 @@ interface RetrievalTimings {
 
 interface RetrievalStats {
   timings: RetrievalTimings;
-  counts: { keyword: number; vector: number; graph: number; final: number };
+  counts: { keyword: number; vector: number; graph: number; final: number; expandedQueryCount?: number };
   topScore: number;
 }
 
@@ -106,7 +107,10 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
   const { retrieval, llmMs, totalMs, model } = stats;
   const { timings, counts } = retrieval;
 
+  const expanded = (counts.expandedQueryCount ?? 0) > 0;
+
   const maxMs = Math.max(
+    timings.preprocessMs ?? 0,
     timings.embedAndKeywordMs,
     timings.vectorMs,
     timings.graphMs,
@@ -115,12 +119,25 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
     1
   );
 
-  const rows: { label: string; icon: React.ReactNode; ms: number; detail?: string }[] = [
+  const rows: { label: string; icon: React.ReactNode; ms: number; detail?: string; parallel?: boolean }[] = [
+    ...(timings.preprocessMs != null
+      ? [
+          {
+            label: "Query expansion",
+            icon: <Zap className="w-3 h-3" />,
+            ms: timings.preprocessMs,
+            detail: expanded
+              ? `${counts.expandedQueryCount} queries generated · parallel`
+              : "skipped · parallel",
+            parallel: true,
+          },
+        ]
+      : []),
     {
       label: "Embed + BM25",
       icon: <Search className="w-3 h-3" />,
       ms: timings.embedAndKeywordMs,
-      detail: `${counts.keyword} keyword hits`,
+      detail: `${counts.keyword} keyword hits${expanded ? " (incl. expanded)" : ""}`,
     },
     {
       label: "Vector search",
@@ -162,6 +179,12 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
           <span className="text-muted-foreground">
             · {timings.totalRetrievalMs} ms retrieval · {llmMs} ms LLM ({modelLabel(model)})
           </span>
+          {expanded && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium text-[10px]">
+              <Zap className="w-2.5 h-2.5" />
+              Expanded
+            </span>
+          )}
         </div>
         {open ? <ChevronUp className="w-3 h-3 shrink-0 text-muted-foreground" /> : <ChevronDown className="w-3 h-3 shrink-0 text-muted-foreground" />}
       </button>
@@ -193,7 +216,7 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
                 </div>
                 <div className="h-1 rounded-full bg-border overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-primary/50 transition-all duration-500"
+                    className={`h-full rounded-full transition-all duration-500 ${row.parallel ? "bg-primary/30 [background:repeating-linear-gradient(90deg,hsl(var(--primary)/0.4)_0px,hsl(var(--primary)/0.4)_4px,transparent_4px,transparent_8px)]" : "bg-primary/50"}`}
                     style={{ width: `${barPct(row.ms, maxMs)}%` }}
                   />
                 </div>
