@@ -62,13 +62,13 @@ export async function retrieve(
   const vectorResults = await vectorSearch(queryEmbedding, vectorTopK);
   const vectorMs = Math.round(performance.now() - vectorStart);
 
-  // Collect preprocessResult with a fixed 1500ms absolute deadline from retrieve()
-  // start. This ensures preprocessQuery (typically 800-1200ms with Haiku) always
+  // Collect preprocessResult with a fixed 2000ms absolute deadline from retrieve()
+  // start. This ensures preprocessQuery (typically 800-1700ms with Haiku) always
   // wins the race when Phase 0+1 is fast, instead of using a relative timer that
-  // can fire at the same moment Haiku resolves. The 1500ms cap keeps worst-case
-  // retrieval bounded. Falls back to raw n-gram matching if Haiku is too slow.
-  // Either way the preprocessPromise remains alive for the BM25 fallback path.
-  const absoluteGraceMs = Math.max(0, 1500 - (performance.now() - totalStart));
+  // can fire at the same moment Haiku resolves. The 2000ms absolute cap keeps
+  // worst-case retrieval bounded (~2050ms). Falls back to raw n-gram matching if
+  // Haiku is too slow. preprocessPromise stays alive for BM25 fallback path.
+  const absoluteGraceMs = Math.max(0, 2000 - (performance.now() - totalStart));
   const preprocessResultForSeed = await Promise.race([
     preprocessPromise,
     new Promise<null>((resolve) => setTimeout(() => resolve(null), absoluteGraceMs)),

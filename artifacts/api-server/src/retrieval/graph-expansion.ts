@@ -30,10 +30,25 @@ const EDGE_WEIGHT_MULTIPLIERS: Record<string, number> = {
   SUPERSEDES: 1.0,
   EXEMPTS: 1.0,
   LINKED_TO: 0.8,
-  PART_OF: 0.7,
+  // PART_OF is direction-aware — see getEdgeMultiplier for details.
 };
 
-function getEdgeMultiplier(relationship: string): number {
+/**
+ * Returns the weight multiplier for a graph edge.
+ *
+ * PART_OF uses direction-aware multipliers to control hub fan-out:
+ *   - fromQuerySeeded=true  → specific topic node going UP to its parent (0.8)
+ *     e.g. "paternity leave" PART_OF "employment act" — a targeted parent hop.
+ *   - fromQuerySeeded=false → chunk-derived hub node going FURTHER up to a broader
+ *     umbrella concept (0.5). These hub-to-hub hops (e.g. "employment act" PART_OF
+ *     "conditions of service") fan out to very general nodes and add noise.
+ *
+ * All other relationship types ignore the fromQuerySeeded parameter.
+ */
+function getEdgeMultiplier(relationship: string, fromQuerySeeded = false): number {
+  if (relationship === "PART_OF") {
+    return fromQuerySeeded ? 0.8 : 0.5;
+  }
   return EDGE_WEIGHT_MULTIPLIERS[relationship] ?? 1.0;
 }
 
@@ -199,7 +214,8 @@ export async function graphExpand(
 
   const edgeWeightByNode = new Map<number, number>();
   for (const edge of edges) {
-    const multiplier = getEdgeMultiplier(edge.relationship);
+    const fromQuerySeeded = directSeedNodeIdSet.has(edge.fromNodeId);
+    const multiplier = getEdgeMultiplier(edge.relationship, fromQuerySeeded);
     const adjustedWeight = edge.weight * multiplier;
     const existing = edgeWeightByNode.get(edge.toNodeId) ?? 0;
     edgeWeightByNode.set(edge.toNodeId, Math.max(existing, adjustedWeight));
@@ -240,8 +256,8 @@ export async function graphExpand(
     .map(([id]) => id);
 
   const sortedEdges = [...edges].sort((a, b) => {
-    const wa = a.weight * getEdgeMultiplier(a.relationship);
-    const wb = b.weight * getEdgeMultiplier(b.relationship);
+    const wa = a.weight * getEdgeMultiplier(a.relationship, directSeedNodeIdSet.has(a.fromNodeId));
+    const wb = b.weight * getEdgeMultiplier(b.relationship, directSeedNodeIdSet.has(b.fromNodeId));
     return wb - wa;
   });
 
