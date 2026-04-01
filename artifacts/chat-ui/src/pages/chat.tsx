@@ -20,9 +20,11 @@ import {
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 
 interface Source {
-  title: string;
+  title?: string;
   url: string;
-  snippet?: string;
+  excerpt?: string;
+  sectionHeading?: string | null;
+  score?: number;
 }
 
 interface RetrievalTimings {
@@ -83,9 +85,8 @@ function RetrievingIndicator() {
   );
 }
 
-function bar(ms: number, maxMs: number) {
-  const pct = Math.min(100, Math.round((ms / maxMs) * 100));
-  return pct;
+function barPct(ms: number, maxMs: number) {
+  return Math.min(100, Math.round((ms / Math.max(maxMs, 1)) * 100));
 }
 
 function PerfPanel({ stats }: { stats: PerfStats }) {
@@ -141,7 +142,7 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
         onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted/60 transition-colors text-muted-foreground"
       >
-        <div className="flex items-center gap-1.5 font-medium">
+        <div className="flex items-center gap-1.5 font-medium flex-wrap">
           <Clock className="w-3 h-3 text-primary" />
           <span className="text-foreground">
             {totalMs < 1000 ? `${totalMs} ms` : `${(totalMs / 1000).toFixed(1)} s`} total
@@ -150,14 +151,20 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
             · {timings.totalRetrievalMs} ms retrieval · {llmMs} ms LLM
           </span>
         </div>
-        {open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+        {open ? <ChevronUp className="w-3 h-3 shrink-0" /> : <ChevronDown className="w-3 h-3 shrink-0" />}
       </button>
 
       {open && (
         <div className="px-3 pb-3 space-y-2 border-t border-border pt-2">
           <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-muted-foreground mb-2">
-            <span>Top chunk score: <span className="text-foreground font-medium">{retrieval.topScore}</span></span>
-            <span>Final chunks: <span className="text-foreground font-medium">{counts.final}</span></span>
+            <span>
+              Top chunk score:{" "}
+              <span className="text-foreground font-medium">{retrieval.topScore}</span>
+            </span>
+            <span>
+              Final chunks:{" "}
+              <span className="text-foreground font-medium">{counts.final}</span>
+            </span>
           </div>
           <div className="space-y-1.5">
             {rows.map((row) => (
@@ -170,14 +177,12 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
                       <span className="text-muted-foreground/60">({row.detail})</span>
                     )}
                   </div>
-                  <span className="font-mono text-foreground tabular-nums">
-                    {row.ms} ms
-                  </span>
+                  <span className="font-mono text-foreground tabular-nums">{row.ms} ms</span>
                 </div>
                 <div className="h-1 rounded-full bg-border overflow-hidden">
                   <div
                     className="h-full rounded-full bg-primary/50 transition-all duration-500"
-                    style={{ width: `${bar(row.ms, maxMs)}%` }}
+                    style={{ width: `${barPct(row.ms, maxMs)}%` }}
                   />
                 </div>
               </div>
@@ -189,7 +194,8 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
   );
 }
 
-function SourceCard({ source }: { source: Source }) {
+function CitationCard({ source, index }: { source: Source; index: number }) {
+  const [expanded, setExpanded] = useState(false);
   const hostname = (() => {
     try {
       return new URL(source.url).hostname.replace("www.", "");
@@ -199,18 +205,41 @@ function SourceCard({ source }: { source: Source }) {
   })();
 
   return (
-    <a
-      href={source.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="group flex items-start gap-2 p-2.5 rounded-lg border border-border bg-card hover:bg-accent/30 hover:border-primary/30 transition-all duration-150 text-xs"
-    >
-      <ExternalLink className="w-3 h-3 mt-0.5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" />
-      <div className="min-w-0">
-        <p className="font-medium text-foreground truncate leading-tight">{source.title || hostname}</p>
-        <p className="text-muted-foreground truncate mt-0.5">{hostname}</p>
+    <div className="rounded-lg border border-border bg-card text-xs overflow-hidden">
+      <div className="flex items-start gap-2 p-2.5">
+        <span className="shrink-0 w-5 h-5 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-[10px]">
+          {index + 1}
+        </span>
+        <div className="min-w-0 flex-1">
+          <a
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group flex items-center gap-1 font-medium text-foreground hover:text-primary transition-colors truncate"
+          >
+            <span className="truncate">
+              {source.sectionHeading || source.title || hostname}
+            </span>
+            <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+          </a>
+          <p className="text-muted-foreground truncate">{hostname}</p>
+        </div>
+        {source.excerpt && (
+          <button
+            onClick={() => setExpanded((e) => !e)}
+            className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
+            aria-label={expanded ? "Collapse excerpt" : "Expand excerpt"}
+          >
+            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+        )}
       </div>
-    </a>
+      {expanded && source.excerpt && (
+        <div className="px-3 pb-2.5 border-t border-border pt-2 text-muted-foreground leading-relaxed">
+          {source.excerpt}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -267,9 +296,9 @@ function MessageBubble({ message }: { message: Message }) {
               <BookOpen className="w-3 h-3" />
               Sources
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            <div className="flex flex-col gap-1.5">
               {message.sources.map((source, i) => (
-                <SourceCard key={i} source={source} />
+                <CitationCard key={i} source={source} index={i} />
               ))}
             </div>
           </div>
@@ -289,6 +318,11 @@ export default function ChatPage() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const apiBase = (() => {
+    const base = BASE_URL.endsWith("/") ? BASE_URL.slice(0, -1) : BASE_URL;
+    return `${base}/api`;
+  })();
+
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, []);
@@ -297,24 +331,34 @@ export default function ChatPage() {
     scrollToBottom();
   }, [messages, scrollToBottom]);
 
-  const apiBase = (() => {
-    const base = BASE_URL.endsWith("/") ? BASE_URL.slice(0, -1) : BASE_URL;
-    return `${base}/api`;
-  })();
-
-  const createConversation = useCallback(async (): Promise<string> => {
-    const res = await fetch(`${apiBase}/kb/conversations`, {
+  useEffect(() => {
+    fetch(`${apiBase}/kb/conversations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-    });
-    if (!res.ok) throw new Error("Failed to create conversation");
-    const data = await res.json();
-    return data.id;
+    })
+      .then((r) => r.json())
+      .then((d) => setConversationId(d.id))
+      .catch(() => {});
+  }, [apiBase]);
+
+  const handleReset = useCallback(() => {
+    if (abortRef.current) abortRef.current.abort();
+    setMessages([]);
+    setInput("");
+    setError(null);
+    setIsLoading(false);
+    fetch(`${apiBase}/kb/conversations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    })
+      .then((r) => r.json())
+      .then((d) => setConversationId(d.id))
+      .catch(() => {});
   }, [apiBase]);
 
   const sendMessage = useCallback(
     async (text: string) => {
-      if (!text.trim() || isLoading) return;
+      if (!text.trim() || isLoading || !conversationId) return;
 
       setError(null);
       setInput("");
@@ -329,17 +373,11 @@ export default function ChatPage() {
         { id: assistantMsgId, role: "assistant", content: "", streaming: true, retrievalDone: false },
       ]);
 
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+
       try {
-        let convId = conversationId;
-        if (!convId) {
-          convId = await createConversation();
-          setConversationId(convId);
-        }
-
-        const ctrl = new AbortController();
-        abortRef.current = ctrl;
-
-        const res = await fetch(`${apiBase}/kb/conversations/${convId}/messages`, {
+        const res = await fetch(`${apiBase}/kb/conversations/${conversationId}/messages`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ message: text.trim() }),
@@ -351,8 +389,9 @@ export default function ChatPage() {
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let streamError: string | null = null;
 
-        while (true) {
+        outer: while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
@@ -362,54 +401,80 @@ export default function ChatPage() {
 
           for (const line of lines) {
             if (!line.startsWith("data: ")) continue;
+            let evt: Record<string, unknown>;
             try {
-              const evt = JSON.parse(line.slice(6));
-
-              if (evt.type === "retrieval_done") {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId ? { ...m, retrievalDone: true } : m
-                  )
-                );
-              } else if (evt.type === "delta") {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId
-                      ? { ...m, content: m.content + evt.text, retrievalDone: true }
-                      : m
-                  )
-                );
-              } else if (evt.type === "done") {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          streaming: false,
-                          sources: evt.sources ?? [],
-                          perfStats: evt.perfStats ?? undefined,
-                        }
-                      : m
-                  )
-                );
-              } else if (evt.type === "error") {
-                throw new Error(evt.message ?? "Stream error");
-              }
+              evt = JSON.parse(line.slice(6));
             } catch {
-              // ignore malformed SSE lines
+              continue;
+            }
+
+            if (evt.type === "retrieval_done") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, retrievalDone: true } : m
+                )
+              );
+            } else if (evt.type === "delta") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? { ...m, content: m.content + (evt.text as string), retrievalDone: true }
+                    : m
+                )
+              );
+            } else if (evt.type === "done") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        streaming: false,
+                        sources: (evt.sources as Source[]) ?? [],
+                        perfStats: (evt.perfStats as PerfStats) ?? undefined,
+                      }
+                    : m
+                )
+              );
+            } else if (evt.type === "error") {
+              streamError = (evt.message as string) ?? "Failed to generate response";
+              break outer;
             }
           }
         }
+
+        if (streamError) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId
+                ? { ...m, streaming: false, content: streamError! }
+                : m
+            )
+          );
+          setError(streamError);
+        } else {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId && m.streaming
+                ? { ...m, streaming: false }
+                : m
+            )
+          );
+        }
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") return;
-        setError("Something went wrong. Please try again.");
-        setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+        const msg = err instanceof Error ? err.message : "Something went wrong. Please try again.";
+        setError(msg);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId ? { ...m, streaming: false, content: "" } : m
+          )
+        );
       } finally {
         setIsLoading(false);
         abortRef.current = null;
       }
     },
-    [isLoading, conversationId, apiBase, createConversation]
+    [isLoading, conversationId, apiBase]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -419,16 +484,8 @@ export default function ChatPage() {
     }
   };
 
-  const handleReset = () => {
-    if (abortRef.current) abortRef.current.abort();
-    setConversationId(null);
-    setMessages([]);
-    setInput("");
-    setError(null);
-    setIsLoading(false);
-  };
-
   const isEmpty = messages.length === 0;
+  const notReady = !conversationId;
 
   return (
     <div className="flex flex-col h-screen bg-background">
@@ -470,7 +527,8 @@ export default function ChatPage() {
                 <button
                   key={q}
                   onClick={() => sendMessage(q)}
-                  className="text-left px-3.5 py-2.5 rounded-xl border border-border bg-card hover:bg-accent/40 hover:border-primary/30 text-sm text-foreground transition-all duration-150 shadow-sm"
+                  disabled={notReady}
+                  className="text-left px-3.5 py-2.5 rounded-xl border border-border bg-card hover:bg-accent/40 hover:border-primary/30 text-sm text-foreground transition-all duration-150 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {q}
                 </button>
@@ -500,9 +558,9 @@ export default function ChatPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask about Singapore employment practices..."
+              placeholder={notReady ? "Connecting…" : "Ask about Singapore employment practices..."}
               rows={1}
-              disabled={isLoading}
+              disabled={isLoading || notReady}
               className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none py-1 max-h-32 disabled:opacity-60"
               style={{ minHeight: "24px" }}
               onInput={(e) => {
@@ -513,7 +571,7 @@ export default function ChatPage() {
             />
             <button
               onClick={() => sendMessage(input)}
-              disabled={!input.trim() || isLoading}
+              disabled={!input.trim() || isLoading || notReady}
               className="flex items-center justify-center w-8 h-8 rounded-xl bg-primary text-primary-foreground disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 active:scale-95 transition-all shadow-sm shrink-0"
             >
               {isLoading ? (
