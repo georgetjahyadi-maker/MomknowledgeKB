@@ -11,6 +11,7 @@ const router: IRouter = Router();
 
 const ingestSchema = z.object({
   urls: z.array(z.string().url()).min(1),
+  sourceId: z.number().int().positive().optional(),
 });
 
 router.post("/kb/ingest", async (req, res) => {
@@ -20,7 +21,7 @@ router.post("/kb/ingest", async (req, res) => {
     return;
   }
 
-  const { urls } = parsed.data;
+  const { urls, sourceId } = parsed.data;
 
   for (const url of urls) {
     try {
@@ -53,7 +54,7 @@ router.post("/kb/ingest", async (req, res) => {
   try {
     await runIngestion(urls, (event) => {
       sendEvent(event);
-    });
+    }, sourceId);
   } catch (err: unknown) {
     req.log.error({ err }, "Ingestion failed");
     sendEvent({ type: "error", message: "Ingestion failed unexpectedly" });

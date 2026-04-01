@@ -145,7 +145,7 @@ function SourceDetailPanel({
   onIngestComplete,
 }: {
   source: KbSource;
-  onScanSource: (url: string, depth: number) => void;
+  onScanSource: (url: string, depth: number, sourceId: number) => void;
   onIngestComplete: () => void;
 }) {
   const [stats, setStats] = useState<KbSourceStats | null>(null);
@@ -311,7 +311,7 @@ function SourceDetailPanel({
 
       <div className="flex items-center gap-2">
         <button
-          onClick={() => onScanSource(source.url, source.defaultDepth)}
+          onClick={() => onScanSource(source.url, source.defaultDepth, source.id)}
           disabled={reingesting}
           className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
         >
@@ -455,7 +455,7 @@ function SourcesTab({
   refreshSignal,
   onIngestComplete,
 }: {
-  onScanSource: (url: string, depth: number) => void;
+  onScanSource: (url: string, depth: number, sourceId: number) => void;
   refreshSignal: number;
   onIngestComplete: () => void;
 }) {
@@ -673,16 +673,19 @@ function SourcesTab({
 function IngestTab({
   prefillUrl,
   prefillDepth,
+  prefillSourceId,
   onClearPrefill,
   onIngestComplete,
 }: {
   prefillUrl: string;
   prefillDepth: number;
+  prefillSourceId?: number;
   onClearPrefill: () => void;
   onIngestComplete: () => void;
 }) {
   const [url, setUrl] = useState(prefillUrl);
   const [depth, setDepth] = useState(prefillDepth);
+  const [activeSourceId, setActiveSourceId] = useState<number | null>(prefillSourceId ?? null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [resources, setResources] = useState<DiscoveredResource[]>([]);
@@ -706,9 +709,10 @@ function IngestTab({
     if (prefillUrl && prefillUrl !== url) {
       setUrl(prefillUrl);
       setDepth(prefillDepth);
+      setActiveSourceId(prefillSourceId ?? null);
       autoScannedRef.current = false;
     }
-  }, [prefillUrl, prefillDepth]);
+  }, [prefillUrl, prefillDepth, prefillSourceId]);
 
   useEffect(() => {
     if (prefillUrl && !autoScannedRef.current && url === prefillUrl) {
@@ -872,7 +876,7 @@ function IngestTab({
       const res = await fetch(api("/kb/ingest"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ urls: toIngest }),
+        body: JSON.stringify({ urls: toIngest, ...(activeSourceId != null ? { sourceId: activeSourceId } : {}) }),
         signal: ctrl.signal,
       });
 
@@ -1030,7 +1034,7 @@ function IngestTab({
           <label className="text-xs text-muted-foreground mb-1 block">URL to scan</label>
           <input
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => { setUrl(e.target.value); setActiveSourceId(null); }}
             required
             type="url"
             placeholder="https://www.mom.gov.sg/employment-practices"
@@ -1418,6 +1422,7 @@ export default function AdminPage() {
 
   const [ingestUrl, setIngestUrl] = useState("");
   const [ingestDepth, setIngestDepth] = useState(2);
+  const [ingestSourceId, setIngestSourceId] = useState<number | null>(null);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -1435,9 +1440,10 @@ export default function AdminPage() {
     return () => clearInterval(id);
   }, [loadStatus]);
 
-  function handleScanSource(url: string, depth: number) {
+  function handleScanSource(url: string, depth: number, sourceId: number) {
     setIngestUrl(url);
     setIngestDepth(depth);
+    setIngestSourceId(sourceId);
     setTab("ingest");
   }
 
@@ -1499,7 +1505,8 @@ export default function AdminPage() {
               <IngestTab
                 prefillUrl={ingestUrl}
                 prefillDepth={ingestDepth}
-                onClearPrefill={() => setIngestUrl("")}
+                prefillSourceId={ingestSourceId ?? undefined}
+                onClearPrefill={() => { setIngestUrl(""); setIngestSourceId(null); }}
                 onIngestComplete={handleIngestComplete}
               />
             )}
