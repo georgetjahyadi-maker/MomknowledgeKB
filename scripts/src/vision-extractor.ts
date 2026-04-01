@@ -1,3 +1,11 @@
+/**
+ * Vision-based text extraction for image-only PDFs.
+ *
+ * Runtime requirement: `pdftoppm` (part of Poppler utils) must be available on PATH.
+ * In the Replit/Nix environment this is pre-installed. If running outside this
+ * environment, install Poppler (e.g. `apt install poppler-utils` or
+ * `brew install poppler`).
+ */
 import { execFile } from "child_process";
 import { promises as fs } from "fs";
 import os from "os";
@@ -122,7 +130,11 @@ async function renderPdfPages(buffer: Buffer): Promise<{ images: Buffer[] }> {
     const files = await fs.readdir(tmpDir);
     const pngFiles = files
       .filter((f) => f.startsWith("page") && f.endsWith(".png"))
-      .sort();
+      .sort((a, b) => {
+        const numA = parseInt(a.replace(/\D+/g, ""), 10);
+        const numB = parseInt(b.replace(/\D+/g, ""), 10);
+        return numA - numB;
+      });
 
     const images = await Promise.all(
       pngFiles.map((f) => fs.readFile(path.join(tmpDir, f)))
