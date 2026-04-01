@@ -95,7 +95,7 @@ export async function retrieve(
   ];
 
   const graphStart = performance.now();
-  const graphResults = await graphExpand(seedChunkIds, allFoundIds, graphMaxResults);
+  const { chunks: graphResults, trace: graphTrace } = await graphExpand(seedChunkIds, allFoundIds, graphMaxResults);
   const graphMs = Math.round(performance.now() - graphStart);
 
   const rerankStart = performance.now();
@@ -136,6 +136,7 @@ export async function retrieve(
       ...(expandedQueryCount > 0 ? { expandedQueryCount } : {}),
     },
     topScore: chunks.length > 0 ? Math.round(chunks[0].finalScore * 1000) / 1000 : 0,
+    graphTrace,
   };
 
   return { chunks, sources, stats };

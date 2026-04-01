@@ -17,6 +17,8 @@ import {
   Cpu,
   Clock,
   Settings,
+  Share2,
+  ArrowRight,
 } from "lucide-react";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
@@ -49,6 +51,7 @@ interface RetrievalStats {
   timings: RetrievalTimings;
   counts: { keyword: number; vector: number; graph: number; final: number; expandedQueryCount?: number };
   topScore: number;
+  graphTrace?: GraphTrace;
 }
 
 interface PerfStats {
@@ -56,6 +59,26 @@ interface PerfStats {
   llmMs: number;
   totalMs: number;
   model?: string;
+}
+
+interface GraphTraceNode {
+  id: number;
+  name: string;
+  type: string;
+}
+
+interface GraphTraceEdge {
+  from: string;
+  relationship: string;
+  to: string;
+  weight: number;
+}
+
+interface GraphTrace {
+  seedNodes: GraphTraceNode[];
+  neighborNodes: GraphTraceNode[];
+  edges: GraphTraceEdge[];
+  expandedChunkCount: number;
 }
 
 interface Message {
@@ -231,6 +254,123 @@ function PerfPanel({ stats }: { stats: PerfStats }) {
   );
 }
 
+const REL_COLORS: Record<string, string> = {
+  RELATED_TO: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+  PART_OF: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+  REQUIRES: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  APPLIES_TO: "bg-green-500/15 text-green-700 dark:text-green-400",
+  LINKED_TO: "bg-sky-500/15 text-sky-700 dark:text-sky-400",
+  EXEMPTS: "bg-rose-500/15 text-rose-700 dark:text-rose-400",
+  SUPERSEDES: "bg-orange-500/15 text-orange-700 dark:text-orange-400",
+  INCLUDES: "bg-teal-500/15 text-teal-700 dark:text-teal-400",
+};
+
+function relColor(rel: string) {
+  return REL_COLORS[rel] ?? "bg-muted text-muted-foreground";
+}
+
+function NodeChip({ name, type }: { name: string; type: string }) {
+  return (
+    <span
+      title={type}
+      className="inline-flex items-center px-2 py-0.5 rounded-full border border-border bg-card text-[10px] text-foreground truncate max-w-[180px]"
+    >
+      {name}
+    </span>
+  );
+}
+
+function GraphPanel({ trace }: { trace: GraphTrace }) {
+  const [open, setOpen] = useState(false);
+  const { seedNodes, neighborNodes, edges, expandedChunkCount } = trace;
+
+  const hasData = seedNodes.length > 0 || edges.length > 0;
+  if (!hasData) return null;
+
+  return (
+    <div className="mt-1 rounded-xl border border-border bg-muted/40 overflow-hidden text-xs">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between px-3 py-2 hover:bg-muted/60 transition-colors"
+      >
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Share2 className="w-3 h-3 text-primary" />
+          <span className="text-foreground font-medium">Graph trace</span>
+          <span className="text-muted-foreground">
+            · {seedNodes.length} seed entit{seedNodes.length === 1 ? "y" : "ies"}
+            {edges.length > 0 && ` · ${edges.length} edge${edges.length === 1 ? "" : "s"} traversed`}
+            {expandedChunkCount > 0 && ` · +${expandedChunkCount} chunk${expandedChunkCount === 1 ? "" : "s"} from graph`}
+          </span>
+          {expandedChunkCount === 0 && edges.length > 0 && (
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground text-[10px]">
+              no new chunks
+            </span>
+          )}
+        </div>
+        {open ? <ChevronUp className="w-3 h-3 shrink-0 text-muted-foreground" /> : <ChevronDown className="w-3 h-3 shrink-0 text-muted-foreground" />}
+      </button>
+
+      {open && (
+        <div className="px-3 pb-3 border-t border-border pt-2 space-y-3">
+          {seedNodes.length > 0 && (
+            <div>
+              <p className="text-muted-foreground mb-1.5 font-medium flex items-center gap-1">
+                <Database className="w-3 h-3" />
+                Seed entities ({seedNodes.length})
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {seedNodes.map((n) => (
+                  <NodeChip key={n.id} name={n.name} type={n.type} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {edges.length > 0 && (
+            <div>
+              <p className="text-muted-foreground mb-1.5 font-medium flex items-center gap-1">
+                <Network className="w-3 h-3" />
+                Relationships traversed ({edges.length})
+              </p>
+              <div className="space-y-1">
+                {edges.map((e, i) => (
+                  <div key={i} className="flex items-center gap-1 flex-wrap">
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-primary/8 text-foreground text-[10px] truncate max-w-[150px]">
+                      {e.from}
+                    </span>
+                    <ArrowRight className="w-3 h-3 shrink-0 text-muted-foreground/60" />
+                    <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium ${relColor(e.relationship)}`}>
+                      {e.relationship}
+                    </span>
+                    <ArrowRight className="w-3 h-3 shrink-0 text-muted-foreground/60" />
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-accent text-foreground text-[10px] truncate max-w-[150px]">
+                      {e.to}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {neighborNodes.length > 0 && (
+            <div>
+              <p className="text-muted-foreground mb-1.5 font-medium flex items-center gap-1">
+                <Share2 className="w-3 h-3" />
+                Graph neighbors ({neighborNodes.length})
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {neighborNodes.map((n) => (
+                  <NodeChip key={n.id} name={n.name} type={n.type} />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CitationCard({ source, index }: { source: Source; index: number }) {
   const [expanded, setExpanded] = useState(false);
   const hostname = (() => {
@@ -322,8 +462,11 @@ function MessageBubble({ message }: { message: Message }) {
         </div>
 
         {!isUser && message.perfStats && (
-          <div className="w-full">
+          <div className="w-full space-y-1">
             <PerfPanel stats={message.perfStats} />
+            {message.perfStats.retrieval.graphTrace && (
+              <GraphPanel trace={message.perfStats.retrieval.graphTrace} />
+            )}
           </div>
         )}
 

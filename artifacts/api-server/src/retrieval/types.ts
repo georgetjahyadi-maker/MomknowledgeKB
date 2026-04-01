@@ -26,6 +26,26 @@ export interface RetrievalTimings {
   totalRetrievalMs: number;
 }
 
+export interface GraphTraceNode {
+  id: number;
+  name: string;
+  type: string;
+}
+
+export interface GraphTraceEdge {
+  from: string;
+  relationship: string;
+  to: string;
+  weight: number;
+}
+
+export interface GraphTrace {
+  seedNodes: GraphTraceNode[];
+  neighborNodes: GraphTraceNode[];
+  edges: GraphTraceEdge[];
+  expandedChunkCount: number;
+}
+
 export interface RetrievalStats {
   timings: RetrievalTimings;
   counts: {
@@ -36,6 +56,7 @@ export interface RetrievalStats {
     expandedQueryCount?: number;
   };
   topScore: number;
+  graphTrace?: GraphTrace;
 }
 
 export interface RetrievalResult {
