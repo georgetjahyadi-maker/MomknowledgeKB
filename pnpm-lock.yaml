@@ -171,6 +171,12 @@ importers:
 
   artifacts/api-server:
     dependencies:
+      '@types/pdf-parse':
+        specifier: ^1.1.5
+        version: 1.1.5
+      '@types/pg':
+        specifier: ^8.18.0
+        version: 8.18.0
       '@workspace/api-zod':
         specifier: workspace:*
         version: link:../../lib/api-zod
@@ -183,6 +189,12 @@ importers:
       '@xenova/transformers':
         specifier: ^2.17.2
         version: 2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)
+      axios:
+        specifier: ^1.14.0
+        version: 1.14.0
+      cheerio:
+        specifier: ^1.2.0
+        version: 1.2.0
       cookie-parser:
         specifier: ^1.4.7
         version: 1.4.7
@@ -195,6 +207,12 @@ importers:
       express:
         specifier: ^5
         version: 5.2.1
+      pdf-parse:
+        specifier: ^1.1.4
+        version: 1.1.4
+      pg:
+        specifier: ^8.20.0
+        version: 8.20.0
       pino:
         specifier: ^9
         version: 9.14.0

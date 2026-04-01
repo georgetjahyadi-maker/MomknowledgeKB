@@ -1,0 +1,293 @@
+import axios from "axios";
+import * as cheerio from "cheerio";
+import { assertSafeUrl } from "./ssrf-guard.js";
+
+const CRAWL_DELAY_MS = 500;
+
+export interface CrawledPage {
+  url: string;
+  title: string;
+  content: string;
+  pdfLinks: string[];
+  lastModified?: string;
+}
+
+export interface DiscoveredResource {
+  url: string;
+  type: "page" | "pdf" | "docx";
+  title?: string;
+  contentLength?: number;
+  alreadyIngested: boolean;
+}
+
+export function normalizeUrl(url: string, baseUrl: string, allowedHostname: string): string | null {
+  try {
+    const parsed = new URL(url, baseUrl);
+    if (parsed.hostname !== allowedHostname) return null;
+    parsed.hash = "";
+    parsed.search = "";
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function isPdfUrl(url: string): boolean {
+  return url.toLowerCase().endsWith(".pdf") || url.toLowerCase().includes(".pdf?");
+}
+
+export function isDocxUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return lower.endsWith(".docx") || lower.includes(".docx?") ||
+         lower.endsWith(".doc") || lower.includes(".doc?");
+}
+
+export function isFileAttachment(url: string): boolean {
+  return isPdfUrl(url) || isDocxUrl(url);
+}
+
+function extractTextContent($: cheerio.CheerioAPI): string {
+  $("script, style, nav, header, footer, .breadcrumb, .pagination, [class*='nav'], [class*='menu'], [class*='sidebar'], [id*='nav'], [id*='menu'], [id*='sidebar'], [id*='header'], [id*='footer']").remove();
+  const mainContent = $("main, article, .main-content, #main-content, [role='main'], .content-body, .page-content").first();
+  const target = mainContent.length ? mainContent : $("body");
+  return target
+    .text()
+    .replace(/\s+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function extractLinks(
+  $: cheerio.CheerioAPI,
+  pageUrl: string,
+  allowedHostname: string,
+  basePath?: string
+): { pages: string[]; files: string[] } {
+  const pages: string[] = [];
+  const files: string[] = [];
+
+  $("a[href]").each((_, el) => {
+    const href = $(el).attr("href");
+    if (!href) return;
+    const full = normalizeUrl(href, pageUrl, allowedHostname);
+    if (!full) return;
+    if (isFileAttachment(full)) {
+      files.push(full);
+    } else {
+      const parsed = new URL(full);
+      if (basePath) {
+        if (parsed.pathname.startsWith(basePath)) {
+          pages.push(full);
+        }
+      } else {
+        pages.push(full);
+      }
+    }
+  });
+
+  return { pages, files };
+}
+
+const httpHeaders = {
+  "User-Agent": "Mozilla/5.0 (compatible; KnowledgeBaseBot/1.0; +https://replit.com)",
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-US,en;q=0.5",
+};
+
+const MAX_REDIRECTS = 5;
+
+async function safeGet(
+  url: string,
+  options: { responseType?: "arraybuffer"; headers?: Record<string, string>; timeout?: number } = {}
+): Promise<import("axios").AxiosResponse | null> {
+  let currentUrl = url;
+
+  for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    const resp = await axios.get(currentUrl, {
+      ...options,
+      headers: { ...(options.headers ?? httpHeaders) },
+      timeout: options.timeout ?? 15000,
+      maxRedirects: 0,
+      validateStatus: (s) => s < 500,
+    });
+
+    if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
+      const nextUrl = new URL(resp.headers.location as string, currentUrl).href;
+      await assertSafeUrl(nextUrl);
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return resp.status < 400 ? resp : null;
+  }
+
+  return null;
+}
+
+async function safeHead(url: string): Promise<import("axios").AxiosResponse | null> {
+  let currentUrl = url;
+
+  for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    const resp = await axios.head(currentUrl, {
+      headers: httpHeaders,
+      timeout: 10000,
+      maxRedirects: 0,
+      validateStatus: (s) => s < 500,
+    }).catch(() => null);
+
+    if (!resp) return null;
+
+    if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
+      const nextUrl = new URL(resp.headers.location as string, currentUrl).href;
+      await assertSafeUrl(nextUrl);
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return resp.status < 400 ? resp : null;
+  }
+
+  return null;
+}
+
+async function getFileMetadata(url: string): Promise<{ contentLength?: number }> {
+  const headResp = await safeHead(url).catch(() => null);
+  const raw = headResp ? parseInt(String(headResp.headers["content-length"] ?? "0"), 10) : 0;
+  return { contentLength: raw > 0 ? raw : undefined };
+}
+
+export async function scanUrl(
+  startUrl: string,
+  depth: number,
+  ingestedUrls: Set<string>
+): Promise<DiscoveredResource[]> {
+  const parsed = new URL(startUrl);
+  const allowedHostname = parsed.hostname;
+  const basePath = parsed.pathname === "/" ? undefined : parsed.pathname;
+
+  const visited = new Set<string>();
+  const queue: Array<{ url: string; depth: number }> = [{ url: startUrl, depth: 0 }];
+  const resources: DiscoveredResource[] = [];
+
+  while (queue.length > 0) {
+    const item = queue.shift();
+    if (!item) break;
+    const { url, depth: currentDepth } = item;
+
+    if (visited.has(url)) continue;
+    visited.add(url);
+
+    try {
+      await new Promise((r) => setTimeout(r, CRAWL_DELAY_MS));
+
+      if (isPdfUrl(url)) {
+        const { contentLength } = await getFileMetadata(url);
+        resources.push({
+          url,
+          type: "pdf",
+          contentLength,
+          alreadyIngested: ingestedUrls.has(url),
+        });
+        continue;
+      }
+
+      if (isDocxUrl(url)) {
+        const { contentLength } = await getFileMetadata(url);
+        resources.push({
+          url,
+          type: "docx",
+          contentLength,
+          alreadyIngested: ingestedUrls.has(url),
+        });
+        continue;
+      }
+
+      const response = await safeGet(url);
+      if (!response) continue;
+
+      const contentType = response.headers["content-type"] ?? "";
+      if (!contentType.includes("text/html")) continue;
+
+      const $ = cheerio.load(response.data as string);
+      const title = $("h1").first().text().trim() || $("title").text().trim() || url;
+      const contentLength = response.headers["content-length"]
+        ? parseInt(String(response.headers["content-length"]), 10) || undefined
+        : undefined;
+
+      resources.push({
+        url,
+        type: "page",
+        title,
+        contentLength,
+        alreadyIngested: ingestedUrls.has(url),
+      });
+
+      if (currentDepth < depth) {
+        const { pages, files } = extractLinks($, url, allowedHostname, basePath);
+        for (const pageUrl of pages) {
+          if (!visited.has(pageUrl)) {
+            queue.push({ url: pageUrl, depth: currentDepth + 1 });
+          }
+        }
+        for (const fileUrl of files) {
+          if (!visited.has(fileUrl)) {
+            queue.push({ url: fileUrl, depth: currentDepth + 1 });
+          }
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`  [WARN] Failed to scan ${url}: ${msg}`);
+    }
+  }
+
+  return resources;
+}
+
+export async function crawlPage(url: string, allowedHostname: string, basePath?: string): Promise<{
+  page: CrawledPage;
+  linkedPages: string[];
+  linkedPdfs: string[];
+} | null> {
+  try {
+    const response = await safeGet(url);
+    if (!response) return null;
+
+    const contentType = response.headers["content-type"] ?? "";
+    if (!contentType.includes("text/html")) return null;
+
+    const $ = cheerio.load(response.data as string);
+    const title = $("h1").first().text().trim() || $("title").text().trim() || url;
+    const content = extractTextContent($);
+    const { pages, files } = extractLinks($, url, allowedHostname, basePath);
+    const pdfs = files.filter(isPdfUrl);
+    const lastModified = response.headers["last-modified"];
+
+    return {
+      page: { url, title, content, pdfLinks: pdfs, lastModified },
+      linkedPages: pages,
+      linkedPdfs: pdfs,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`  [WARN] Failed to crawl ${url}: ${msg}`);
+    return null;
+  }
+}
+
+export async function downloadPdf(url: string): Promise<Buffer | null> {
+  try {
+    await new Promise((r) => setTimeout(r, CRAWL_DELAY_MS));
+    const response = await safeGet(url, {
+      responseType: "arraybuffer",
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; KnowledgeBaseBot/1.0; +https://replit.com)" },
+      timeout: 30000,
+    });
+    if (!response) return null;
+    return Buffer.from(response.data as ArrayBuffer);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`  [WARN] Failed to download PDF ${url}: ${msg}`);
+    return null;
+  }
+}

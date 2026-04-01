@@ -3,6 +3,10 @@ import healthRouter from "./health.js";
 import kbRouter from "./kb.js";
 import kbQueryRouter from "./kb-query.js";
 import kbConversationsRouter from "./kb-conversations.js";
+import kbSourcesRouter from "./kb-sources.js";
+import kbScanRouter from "./kb-scan.js";
+import kbIngestRouter from "./kb-ingest.js";
+import kbDocumentsRouter from "./kb-documents.js";
 
 const router: IRouter = Router();
 
@@ -10,5 +14,9 @@ router.use(healthRouter);
 router.use(kbRouter);
 router.use(kbQueryRouter);
 router.use(kbConversationsRouter);
+router.use(kbSourcesRouter);
+router.use(kbScanRouter);
+router.use(kbIngestRouter);
+router.use(kbDocumentsRouter);
 
 export default router;
