@@ -11,7 +11,9 @@ import {
   retrieve,
   synthesizeAnswerStream,
   extractSources,
+  extractPassages,
   type ConversationTurn,
+  type Passage,
 } from "../retrieval/index.js";
 import { SUPPORTED_MODELS, DEFAULT_MODEL, type SupportedModel } from "../retrieval/synthesizer.js";
 
@@ -159,6 +161,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
 
     const llmMs = Math.round(performance.now() - llmStart);
     const sources = extractSources(chunks);
+    const passages = extractPassages(chunks);
 
     await db.insert(kbMessagesTable).values({
       conversationId: id,
@@ -176,6 +179,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
       type: "done",
       answer: fullAnswer,
       sources,
+      passages,
       perfStats: {
         retrieval: stats,
         llmMs,

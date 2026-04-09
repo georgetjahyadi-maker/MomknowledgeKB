@@ -81,14 +81,28 @@ interface GraphTrace {
   expandedChunkCount: number;
 }
 
+interface Passage {
+  url: string;
+  sectionHeading?: string | null;
+}
+
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
+  passages?: Passage[];
   streaming?: boolean;
   retrievalDone?: boolean;
   perfStats?: PerfStats;
+}
+
+function injectCitations(text: string, passages: Passage[]): string {
+  return text.replace(/\[(\d+)\](?!\()/g, (match, numStr) => {
+    const n = parseInt(numStr, 10);
+    if (!passages[n - 1]) return match;
+    return `[${n}](cite://${n})`;
+  });
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -451,8 +465,40 @@ function MessageBubble({ message }: { message: Message }) {
             <p className="whitespace-pre-wrap">{message.content}</p>
           ) : (
             <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-1.5 prose-headings:my-2 prose-li:my-0.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-blockquote:my-2">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {message.content}
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  a: ({ href, children, ...props }) => {
+                    if (href?.startsWith("cite://")) {
+                      const n = parseInt(href.replace("cite://", ""), 10);
+                      const passage = message.passages?.[n - 1];
+                      if (passage) {
+                        return (
+                          <sup>
+                            <a
+                              href={passage.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={passage.sectionHeading ?? passage.url}
+                              className="text-primary font-semibold no-underline hover:underline text-[10px] align-super"
+                            >
+                              {n}
+                            </a>
+                          </sup>
+                        );
+                      }
+                    }
+                    return (
+                      <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+                        {children}
+                      </a>
+                    );
+                  },
+                }}
+              >
+                {message.passages?.length
+                  ? injectCitations(message.content, message.passages)
+                  : message.content}
               </ReactMarkdown>
             </div>
           )}
@@ -666,6 +712,7 @@ export default function ChatPage() {
                         ...m,
                         streaming: false,
                         sources: (evt.sources as Source[]) ?? [],
+                        passages: (evt.passages as Passage[]) ?? [],
                         perfStats: (evt.perfStats as PerfStats) ?? undefined,
                       }
                     : m

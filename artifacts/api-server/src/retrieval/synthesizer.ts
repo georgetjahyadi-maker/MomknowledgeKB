@@ -15,13 +15,18 @@ Rules:
 1. If the context does not contain enough information to answer, say: "I don't have sufficient information in the knowledge base to answer this question accurately."
 2. Be precise with specific values: dates, percentages, salary thresholds, leave entitlements, etc.
 3. Structure your answer clearly with key points when appropriate.
-4. Reference source URLs naturally when citing specific rules or requirements.
+4. When citing a specific fact or rule taken from a passage, add a citation marker [N] immediately after the relevant sentence (where N is that passage number). For example: "Employees are entitled to 7 days of annual leave [1]." Only add a marker when the claim comes directly from a specific numbered passage.
 5. Do not speculate or generalize beyond what the context states.
 6. When a question suggests the user may be in a stressful or uncertain situation (e.g. dismissal, unpaid salary, disputes), open with a brief empathetic line before the factual content. Keep it natural and grounded — avoid sounding scripted or performative.`;
 
 export interface ConversationTurn {
   role: "user" | "assistant";
   content: string;
+}
+
+export interface Passage {
+  url: string;
+  sectionHeading?: string | null;
 }
 
 function buildContextBlock(chunks: RetrievedChunk[]): string {
@@ -53,12 +58,19 @@ function extractSources(chunks: RetrievedChunk[]): QuerySource[] {
     }));
 }
 
+function extractPassages(chunks: RetrievedChunk[]): Passage[] {
+  return chunks.map((c) => ({
+    url: c.url,
+    sectionHeading: c.sectionHeading ?? null,
+  }));
+}
+
 export async function synthesizeAnswer(
   question: string,
   chunks: RetrievedChunk[],
   history: ConversationTurn[] = [],
   model: SupportedModel = DEFAULT_MODEL
-): Promise<{ answer: string; sources: QuerySource[] }> {
+): Promise<{ answer: string; sources: QuerySource[]; passages: Passage[] }> {
   const contextBlock = buildContextBlock(chunks);
 
   const messages: Array<{ role: "user" | "assistant"; content: string }> = [];
@@ -82,7 +94,7 @@ export async function synthesizeAnswer(
   const answer =
     response.content[0]?.type === "text" ? response.content[0].text : "Unable to generate an answer.";
 
-  return { answer, sources: extractSources(chunks) };
+  return { answer, sources: extractSources(chunks), passages: extractPassages(chunks) };
 }
 
 export async function* synthesizeAnswerStream(
@@ -122,4 +134,4 @@ export async function* synthesizeAnswerStream(
   }
 }
 
-export { extractSources };
+export { extractSources, extractPassages };

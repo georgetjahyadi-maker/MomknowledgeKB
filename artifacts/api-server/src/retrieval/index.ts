@@ -6,7 +6,8 @@ import { rerank } from "./reranker.js";
 import { preprocessQuery } from "./query-preprocessor.js";
 import { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats } from "./types.js";
 
-export { synthesizeAnswer, synthesizeAnswerStream, extractSources } from "./synthesizer.js";
+export { synthesizeAnswer, synthesizeAnswerStream, extractSources, extractPassages } from "./synthesizer.js";
+export type { Passage } from "./synthesizer.js";
 export type { ConversationTurn } from "./synthesizer.js";
 export type { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats };
 
