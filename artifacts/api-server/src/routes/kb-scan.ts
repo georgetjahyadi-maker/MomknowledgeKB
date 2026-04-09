@@ -1,8 +1,10 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
-import { kbDocumentsTable } from "@workspace/db";
+import { kbDocumentsTable, kbScanResultsTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
 import { scanUrl } from "../ingestion/crawl.js";
 import { assertSafeUrl, SsrfError } from "../ingestion/ssrf-guard.js";
+import { detectSourceId } from "../ingestion/ingestion-service.js";
 import { z } from "zod";
 
 const router: IRouter = Router();
@@ -56,6 +58,11 @@ router.post("/kb/scan-url", async (req, res) => {
     );
 
     sendEvent({ type: "complete", resources });
+
+    // Persist scan results in the background (don't block the response)
+    persistScanResults(parsed.data.url, resources).catch((err) => {
+      console.warn("[WARN] Failed to persist scan results:", err instanceof Error ? err.message : String(err));
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to scan URL");
     sendEvent({ type: "error", message: "Failed to scan URL" });
@@ -63,5 +70,30 @@ router.post("/kb/scan-url", async (req, res) => {
     res.end();
   }
 });
+
+async function persistScanResults(
+  scannedUrl: string,
+  resources: Array<{ url: string; type: string; title?: string; contentLength?: number }>
+): Promise<void> {
+  const sourceId = await detectSourceId(scannedUrl);
+
+  // Replace previous scan results for this root URL
+  await db.delete(kbScanResultsTable).where(eq(kbScanResultsTable.scannedUrl, scannedUrl));
+
+  if (resources.length === 0) return;
+
+  const now = new Date();
+  await db.insert(kbScanResultsTable).values(
+    resources.map((r) => ({
+      scannedUrl,
+      url: r.url,
+      title: r.title ?? null,
+      resourceType: r.type,
+      contentLength: r.contentLength ?? null,
+      sourceId: sourceId ?? null,
+      scannedAt: now,
+    }))
+  );
+}
 
 export default router;

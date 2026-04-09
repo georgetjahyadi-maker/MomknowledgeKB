@@ -72,6 +72,13 @@ interface KbSourceStats {
   lastIngestedAt: string | null;
 }
 
+interface PendingScanResults {
+  scannedAt: string | null;
+  total: number;
+  pendingCount: number;
+  resources: DiscoveredResource[];
+}
+
 type Tab = "sources" | "ingest" | "library";
 
 type DocPhase =
@@ -142,13 +149,16 @@ function StatPill({ label, value }: { label: string; value: number }) {
 function SourceDetailPanel({
   source,
   onScanSource,
+  onIngestPending,
   onIngestComplete,
 }: {
   source: KbSource;
   onScanSource: (url: string, depth: number, sourceId: number) => void;
+  onIngestPending: (resources: DiscoveredResource[], sourceId: number) => void;
   onIngestComplete: () => void;
 }) {
   const [stats, setStats] = useState<KbSourceStats | null>(null);
+  const [pending, setPending] = useState<PendingScanResults | null>(null);
   const [docs, setDocs] = useState<KbDocument[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -164,9 +174,10 @@ function SourceDetailPanel({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [statsRes, docsRes] = await Promise.all([
+      const [statsRes, docsRes, pendingRes] = await Promise.all([
         fetch(api(`/kb/sources/${source.id}`)),
         fetch(api(`/kb/sources/${source.id}/documents?page=${page}&limit=${LIMIT}`)),
+        fetch(api(`/kb/sources/${source.id}/pending`)),
       ]);
       if (statsRes.ok) {
         const d = await statsRes.json();
@@ -182,6 +193,10 @@ function SourceDetailPanel({
         setDocs(d.data ?? []);
         setTotal(d.pagination?.total ?? 0);
         setTotalPages(d.pagination?.totalPages ?? 1);
+      }
+      if (pendingRes.ok) {
+        const d = await pendingRes.json();
+        setPending(d);
       }
     } finally {
       setLoading(false);
@@ -306,6 +321,32 @@ function SourceDetailPanel({
             ({stats.pageCount} pages, {stats.pdfCount} PDFs)
           </span>
           <span className="text-muted-foreground">Last ingested: {formatDate(stats.lastIngestedAt)}</span>
+        </div>
+      )}
+
+      {pending && pending.scannedAt && (
+        <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-muted/40 border border-border text-sm">
+          <span className="text-muted-foreground">
+            Last scan: <span className="text-foreground">{formatDate(pending.scannedAt)}</span>
+            {" · "}
+            <span className="text-foreground">{pending.total}</span> found
+            {pending.pendingCount > 0 && (
+              <> · <span className="text-amber-600 dark:text-amber-400 font-medium">{pending.pendingCount} pending</span></>
+            )}
+            {pending.pendingCount === 0 && (
+              <> · <span className="text-green-600 dark:text-green-400">all ingested</span></>
+            )}
+          </span>
+          {pending.pendingCount > 0 && (
+            <button
+              onClick={() => onIngestPending(pending.resources, source.id)}
+              disabled={reingesting}
+              className="shrink-0 flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
+            >
+              <Download className="w-3 h-3" />
+              Ingest Pending ({pending.pendingCount})
+            </button>
+          )}
         </div>
       )}
 
@@ -452,10 +493,12 @@ function SourceDetailPanel({
 
 function SourcesTab({
   onScanSource,
+  onIngestPending,
   refreshSignal,
   onIngestComplete,
 }: {
   onScanSource: (url: string, depth: number, sourceId: number) => void;
+  onIngestPending: (resources: DiscoveredResource[], sourceId: number) => void;
   refreshSignal: number;
   onIngestComplete: () => void;
 }) {
@@ -659,6 +702,7 @@ function SourcesTab({
                 <SourceDetailPanel
                   source={src}
                   onScanSource={onScanSource}
+                  onIngestPending={onIngestPending}
                   onIngestComplete={onIngestComplete}
                 />
               )}
@@ -674,12 +718,14 @@ function IngestTab({
   prefillUrl,
   prefillDepth,
   prefillSourceId,
+  prefillResources,
   onClearPrefill,
   onIngestComplete,
 }: {
   prefillUrl: string;
   prefillDepth: number;
   prefillSourceId?: number;
+  prefillResources?: DiscoveredResource[] | null;
   onClearPrefill: () => void;
   onIngestComplete: () => void;
 }) {
@@ -705,6 +751,24 @@ function IngestTab({
   const [regraphProgress, setRegraphProgress] = useState<{ processed: number; total: number } | null>(null);
   const [regraphDone, setRegraphDone] = useState(false);
   const regraphAbortRef = useRef<AbortController | null>(null);
+
+  // Handle prefill from scan results (bypass auto-scan)
+  useEffect(() => {
+    if (prefillResources && prefillResources.length > 0) {
+      setResources(prefillResources);
+      setScanLiveResources([]);
+      setScanError(null);
+      setIngestSummary(null);
+      setDocStatuses(new Map());
+      const newSelected = new Set<number>();
+      prefillResources.forEach((item, idx) => {
+        if (!item.alreadyIngested && item.type !== "docx") newSelected.add(idx);
+      });
+      setSelected(newSelected);
+      autoScannedRef.current = true;
+      onClearPrefill();
+    }
+  }, [prefillResources]);
 
   useEffect(() => {
     if (prefillUrl && prefillUrl !== url) {
@@ -1494,6 +1558,7 @@ export default function AdminPage() {
   const [ingestUrl, setIngestUrl] = useState("");
   const [ingestDepth, setIngestDepth] = useState(2);
   const [ingestSourceId, setIngestSourceId] = useState<number | null>(null);
+  const [ingestPrefillResources, setIngestPrefillResources] = useState<DiscoveredResource[] | null>(null);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -1515,6 +1580,14 @@ export default function AdminPage() {
     setIngestUrl(url);
     setIngestDepth(depth);
     setIngestSourceId(sourceId);
+    setIngestPrefillResources(null);
+    setTab("ingest");
+  }
+
+  function handleIngestPending(resources: DiscoveredResource[], sourceId: number) {
+    setIngestPrefillResources(resources);
+    setIngestSourceId(sourceId);
+    setIngestUrl("");
     setTab("ingest");
   }
 
@@ -1568,6 +1641,7 @@ export default function AdminPage() {
             {tab === "sources" && (
               <SourcesTab
                 onScanSource={handleScanSource}
+                onIngestPending={handleIngestPending}
                 refreshSignal={sourcesRefresh}
                 onIngestComplete={handleIngestComplete}
               />
@@ -1577,7 +1651,8 @@ export default function AdminPage() {
                 prefillUrl={ingestUrl}
                 prefillDepth={ingestDepth}
                 prefillSourceId={ingestSourceId ?? undefined}
-                onClearPrefill={() => { setIngestUrl(""); setIngestSourceId(null); }}
+                prefillResources={ingestPrefillResources}
+                onClearPrefill={() => { setIngestUrl(""); setIngestSourceId(null); setIngestPrefillResources(null); }}
                 onIngestComplete={handleIngestComplete}
               />
             )}

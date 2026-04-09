@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
-import { kbSourceUrlsTable, kbDocumentsTable } from "@workspace/db";
+import { kbSourceUrlsTable, kbDocumentsTable, kbScanResultsTable } from "@workspace/db";
 import { eq, or, and, like, isNull, count, sql, desc } from "drizzle-orm";
 import {
   runIngestion,
@@ -152,6 +152,61 @@ router.get("/kb/sources/:id/documents", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to list source documents");
     res.status(500).json({ error: "Failed to list source documents" });
+  }
+});
+
+router.get("/kb/sources/:id/pending", async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) {
+    res.status(400).json({ error: "Invalid source ID" });
+    return;
+  }
+
+  try {
+    const [source] = await db
+      .select({ id: kbSourceUrlsTable.id, url: kbSourceUrlsTable.url })
+      .from(kbSourceUrlsTable)
+      .where(eq(kbSourceUrlsTable.id, id))
+      .limit(1);
+
+    if (!source) {
+      res.status(404).json({ error: "Source not found" });
+      return;
+    }
+
+    // Find scan results for this source (by sourceId or by scannedUrl prefix)
+    const scanResults = await db
+      .select()
+      .from(kbScanResultsTable)
+      .where(eq(kbScanResultsTable.sourceId, id))
+      .orderBy(kbScanResultsTable.scannedAt);
+
+    if (scanResults.length === 0) {
+      res.json({ scannedAt: null, total: 0, pendingCount: 0, resources: [] });
+      return;
+    }
+
+    // Compute alreadyIngested by checking kb_documents
+    const ingestedDocs = await db
+      .select({ url: kbDocumentsTable.url })
+      .from(kbDocumentsTable);
+    const ingestedSet = new Set(ingestedDocs.map((d) => d.url));
+
+    const resources = scanResults.map((r) => ({
+      url: r.url,
+      type: r.resourceType as "page" | "pdf" | "docx",
+      title: r.title ?? undefined,
+      contentLength: r.contentLength ?? undefined,
+      alreadyIngested: ingestedSet.has(r.url),
+    }));
+
+    const pendingCount = resources.filter((r) => !r.alreadyIngested && r.type !== "docx").length;
+    const scannedAt = scanResults[0].scannedAt;
+
+    res.json({ scannedAt, total: resources.length, pendingCount, resources });
+  } catch (err) {
+    req.log.error({ err }, "Failed to get pending scan results");
+    res.status(500).json({ error: "Failed to get pending scan results" });
   }
 });
 

@@ -5,3 +5,4 @@ export * from "./kb-ingestion-runs";
 export * from "./kb-conversations";
 export * from "./kb-source-urls";
 export * from "./kb-sources";
+export * from "./kb-scan-results";

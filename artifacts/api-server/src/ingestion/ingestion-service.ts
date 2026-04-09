@@ -120,7 +120,7 @@ async function getOrCreateNode(name: string, type: string, description: string):
   return inserted.id;
 }
 
-async function detectSourceId(url: string): Promise<number | null> {
+export async function detectSourceId(url: string): Promise<number | null> {
   try {
     const docParsed = new URL(url);
     const sources = await db
