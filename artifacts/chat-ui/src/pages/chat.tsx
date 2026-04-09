@@ -100,8 +100,12 @@ interface Message {
 function injectCitations(text: string, passages: Passage[]): string {
   return text.replace(/\[(\d+)\](?!\()/g, (match, numStr) => {
     const n = parseInt(numStr, 10);
-    if (!passages[n - 1]) return match;
-    return `[${n}](cite://${n})`;
+    const passage = passages[n - 1];
+    if (!passage) return match;
+    // Use the real passage URL as href (passes react-markdown URL sanitisation).
+    // Encode "cite:N" as the link text — the custom `a` component detects this pattern
+    // and renders a superscript citation instead of a regular link.
+    return `[cite:${n}](${passage.url})`;
   });
 }
 
@@ -469,17 +473,26 @@ function MessageBubble({ message }: { message: Message }) {
                 remarkPlugins={[remarkGfm]}
                 components={{
                   a: ({ href, children, ...props }) => {
-                    if (href?.startsWith("cite://")) {
-                      const n = parseInt(href.replace("cite://", ""), 10);
+                    // Detect citation links by their text content ("cite:N")
+                    // The href is the real passage URL (passes react-markdown sanitisation)
+                    const childText = Array.isArray(children)
+                      ? children.join("")
+                      : typeof children === "string"
+                      ? children
+                      : "";
+                    const citeMatch = childText.match(/^cite:(\d+)$/);
+                    if (citeMatch) {
+                      const n = parseInt(citeMatch[1], 10);
                       const passage = message.passages?.[n - 1];
-                      if (passage) {
+                      const url = href ?? passage?.url;
+                      if (url) {
                         return (
                           <sup>
                             <a
-                              href={passage.url}
+                              href={url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title={passage.sectionHeading ?? passage.url}
+                              title={passage?.sectionHeading ?? url}
                               className="text-primary font-semibold no-underline hover:underline text-[10px] align-super"
                             >
                               [{n}]
