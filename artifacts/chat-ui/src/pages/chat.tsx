@@ -482,7 +482,7 @@ function MessageBubble({ message }: { message: Message }) {
                               title={passage.sectionHeading ?? passage.url}
                               className="text-primary font-semibold no-underline hover:underline text-[10px] align-super"
                             >
-                              {n}
+                              [{n}]
                             </a>
                           </sup>
                         );
