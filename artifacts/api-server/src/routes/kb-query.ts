@@ -1,11 +1,13 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import { retrieve, synthesizeAnswer } from "../retrieval/index.js";
+import { SUPPORTED_MODELS, DEFAULT_MODEL } from "../retrieval/synthesizer.js";
 
 const router: IRouter = Router();
 
 const QueryBodySchema = z.object({
   question: z.string().min(1).max(2000),
+  model: z.enum(SUPPORTED_MODELS).optional(),
 });
 
 router.post("/kb/query", async (req, res) => {
@@ -15,7 +17,7 @@ router.post("/kb/query", async (req, res) => {
     return;
   }
 
-  const { question } = parsed.data;
+  const { question, model = DEFAULT_MODEL } = parsed.data;
 
   try {
     const { chunks } = await retrieve(question);
@@ -30,7 +32,7 @@ router.post("/kb/query", async (req, res) => {
       return;
     }
 
-    const { answer, sources } = await synthesizeAnswer(question, chunks);
+    const { answer, sources } = await synthesizeAnswer(question, chunks, [], model);
 
     res.json({
       answer,
