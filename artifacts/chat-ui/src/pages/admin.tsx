@@ -1114,11 +1114,9 @@ function IngestTab({
             </span>
             <span className="text-sm text-muted-foreground">
               Scanning…
-              {scanLiveResources.length > 0 && (
-                <span className="ml-1 font-medium text-foreground">
-                  {scanLiveResources.length} URL{scanLiveResources.length !== 1 ? "s" : ""} found
-                </span>
-              )}
+              <span className="ml-1 font-medium text-foreground">
+                {scanLiveResources.length} URL{scanLiveResources.length !== 1 ? "s" : ""} found
+              </span>
             </span>
           </div>
           {scanLiveResources.length > 0 && (
