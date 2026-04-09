@@ -688,6 +688,7 @@ function IngestTab({
   const [activeSourceId, setActiveSourceId] = useState<number | null>(prefillSourceId ?? null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanLiveResources, setScanLiveResources] = useState<DiscoveredResource[]>([]);
   const [resources, setResources] = useState<DiscoveredResource[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [ingesting, setIngesting] = useState(false);
@@ -730,34 +731,65 @@ function IngestTab({
   async function doScan(scanUrl: string, scanDepth: number) {
     setScanError(null);
     setResources([]);
+    setScanLiveResources([]);
     setSelected(new Set());
     setDocStatuses(new Map());
     setIngestSummary(null);
     setScanning(true);
     onClearPrefill();
+
     try {
       const res = await fetch(api("/kb/scan-url"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: scanUrl, depth: scanDepth }),
       });
-      if (!res.ok) {
-        const data = await res.json();
-        setScanError(data.error ?? "Scan failed");
+
+      if (!res.ok || !res.body) {
+        let errMsg = "Scan failed";
+        try { const d = await res.json(); errMsg = d.error ?? errMsg; } catch {}
+        setScanError(errMsg);
         return;
       }
-      const data = await res.json();
-      const found = (data.resources ?? []) as DiscoveredResource[];
-      setResources(found);
-      const newSelected = new Set<number>();
-      found.forEach((item, idx) => {
-        if (!item.alreadyIngested && item.type !== "docx") newSelected.add(idx);
-      });
-      setSelected(newSelected);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let evt: Record<string, unknown>;
+          try { evt = JSON.parse(line.slice(6)); } catch { continue; }
+
+          if (evt.type === "found") {
+            const resource = evt.resource as DiscoveredResource;
+            setScanLiveResources((prev) => [...prev, resource]);
+          } else if (evt.type === "complete") {
+            const found = (evt.resources ?? []) as DiscoveredResource[];
+            setResources(found);
+            setScanLiveResources([]);
+            const newSelected = new Set<number>();
+            found.forEach((item, idx) => {
+              if (!item.alreadyIngested && item.type !== "docx") newSelected.add(idx);
+            });
+            setSelected(newSelected);
+          } else if (evt.type === "error") {
+            setScanError((evt.message as string) ?? "Scan failed");
+          }
+        }
+      }
     } catch {
       setScanError("Scan failed. Check the URL and try again.");
     } finally {
       setScanning(false);
+      setScanLiveResources([]);
     }
   }
 
@@ -1070,6 +1102,47 @@ function IngestTab({
         <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           {scanError}
+        </div>
+      )}
+
+      {scanning && (
+        <div className="border border-border rounded-xl overflow-hidden">
+          <div className="flex items-center gap-2.5 px-4 py-2.5 border-b border-border bg-muted/30">
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-primary" />
+            </span>
+            <span className="text-sm text-muted-foreground">
+              Scanning…
+              {scanLiveResources.length > 0 && (
+                <span className="ml-1 font-medium text-foreground">
+                  {scanLiveResources.length} URL{scanLiveResources.length !== 1 ? "s" : ""} found
+                </span>
+              )}
+            </span>
+          </div>
+          {scanLiveResources.length > 0 && (
+            <div className="max-h-52 overflow-y-auto divide-y divide-border">
+              {[...scanLiveResources].reverse().map((item, idx) => (
+                <div key={idx} className="flex items-center gap-2.5 px-4 py-2 text-xs">
+                  {item.type === "pdf" ? (
+                    <FileText className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                  ) : item.type === "docx" ? (
+                    <FileText className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                  )}
+                  <span className="flex-1 truncate text-muted-foreground">
+                    {item.title || item.url}
+                  </span>
+                  <span className="uppercase text-muted-foreground/60 font-mono shrink-0">{item.type}</span>
+                  {item.alreadyIngested && (
+                    <span className="text-green-600 shrink-0">In KB</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

@@ -159,7 +159,8 @@ async function getFileMetadata(url: string): Promise<{ contentLength?: number }>
 export async function scanUrl(
   startUrl: string,
   depth: number,
-  ingestedUrls: Set<string>
+  ingestedUrls: Set<string>,
+  onResource?: (resource: DiscoveredResource) => void
 ): Promise<DiscoveredResource[]> {
   const parsed = new URL(startUrl);
   const allowedHostname = parsed.hostname;
@@ -182,23 +183,27 @@ export async function scanUrl(
 
       if (isPdfUrl(url)) {
         const { contentLength } = await getFileMetadata(url);
-        resources.push({
+        const resource: DiscoveredResource = {
           url,
           type: "pdf",
           contentLength,
           alreadyIngested: ingestedUrls.has(url),
-        });
+        };
+        resources.push(resource);
+        onResource?.(resource);
         continue;
       }
 
       if (isDocxUrl(url)) {
         const { contentLength } = await getFileMetadata(url);
-        resources.push({
+        const resource: DiscoveredResource = {
           url,
           type: "docx",
           contentLength,
           alreadyIngested: ingestedUrls.has(url),
-        });
+        };
+        resources.push(resource);
+        onResource?.(resource);
         continue;
       }
 
@@ -214,13 +219,15 @@ export async function scanUrl(
         ? parseInt(String(response.headers["content-length"]), 10) || undefined
         : undefined;
 
-      resources.push({
+      const resource: DiscoveredResource = {
         url,
         type: "page",
         title,
         contentLength,
         alreadyIngested: ingestedUrls.has(url),
-      });
+      };
+      resources.push(resource);
+      onResource?.(resource);
 
       if (currentDepth < depth) {
         const { pages, files } = extractLinks($, url, allowedHostname, basePath);

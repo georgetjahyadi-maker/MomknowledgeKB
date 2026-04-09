@@ -29,6 +29,16 @@ router.post("/kb/scan-url", async (req, res) => {
     throw err;
   }
 
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders();
+
+  const sendEvent = (data: object) => {
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+
   try {
     const allDocs = await db
       .select({ url: kbDocumentsTable.url })
@@ -36,12 +46,21 @@ router.post("/kb/scan-url", async (req, res) => {
 
     const ingestedUrls = new Set(allDocs.map((d) => d.url));
 
-    const resources = await scanUrl(parsed.data.url, parsed.data.depth, ingestedUrls);
+    const resources = await scanUrl(
+      parsed.data.url,
+      parsed.data.depth,
+      ingestedUrls,
+      (resource) => {
+        sendEvent({ type: "found", resource });
+      }
+    );
 
-    res.json({ resources });
+    sendEvent({ type: "complete", resources });
   } catch (err) {
     req.log.error({ err }, "Failed to scan URL");
-    res.status(500).json({ error: "Failed to scan URL" });
+    sendEvent({ type: "error", message: "Failed to scan URL" });
+  } finally {
+    res.end();
   }
 });
 
