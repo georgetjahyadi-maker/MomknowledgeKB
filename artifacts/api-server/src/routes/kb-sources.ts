@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { db } from "@workspace/db";
 import { kbSourceUrlsTable, kbDocumentsTable, kbScanResultsTable } from "@workspace/db";
-import { eq, or, and, like, isNull, count, sql, desc } from "drizzle-orm";
+import { eq, or, and, like, isNull, count, sql, desc, max } from "drizzle-orm";
 import {
   runIngestion,
   tryAcquireIngestionLock,
@@ -174,17 +174,27 @@ router.get("/kb/sources/:id/pending", async (req, res) => {
       return;
     }
 
-    // Find scan results for this source (by sourceId or by scannedUrl prefix)
-    const scanResults = await db
-      .select()
+    // Find the latest scan timestamp for this source
+    const [latestRow] = await db
+      .select({ maxScannedAt: max(kbScanResultsTable.scannedAt) })
       .from(kbScanResultsTable)
-      .where(eq(kbScanResultsTable.sourceId, id))
-      .orderBy(kbScanResultsTable.scannedAt);
+      .where(eq(kbScanResultsTable.sourceId, id));
 
-    if (scanResults.length === 0) {
+    if (!latestRow?.maxScannedAt) {
       res.json({ scannedAt: null, total: 0, pendingCount: 0, resources: [] });
       return;
     }
+
+    // Fetch only the rows from the latest scan batch (same timestamp = same batch)
+    const scanResults = await db
+      .select()
+      .from(kbScanResultsTable)
+      .where(
+        and(
+          eq(kbScanResultsTable.sourceId, id),
+          eq(kbScanResultsTable.scannedAt, latestRow.maxScannedAt)
+        )
+      );
 
     // Compute alreadyIngested by checking kb_documents
     const ingestedDocs = await db
@@ -201,9 +211,8 @@ router.get("/kb/sources/:id/pending", async (req, res) => {
     }));
 
     const pendingCount = resources.filter((r) => !r.alreadyIngested && r.type !== "docx").length;
-    const scannedAt = scanResults[0].scannedAt;
 
-    res.json({ scannedAt, total: resources.length, pendingCount, resources });
+    res.json({ scannedAt: latestRow.maxScannedAt, total: resources.length, pendingCount, resources });
   } catch (err) {
     req.log.error({ err }, "Failed to get pending scan results");
     res.status(500).json({ error: "Failed to get pending scan results" });
