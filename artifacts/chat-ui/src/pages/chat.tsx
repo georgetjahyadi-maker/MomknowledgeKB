@@ -470,19 +470,75 @@ function MessageBubble({ message }: { message: Message }) {
           </div>
         )}
 
-        {!message.streaming && message.sources && message.sources.length > 0 && (
-          <div className="w-full">
-            <p className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1">
-              <BookOpen className="w-3 h-3" />
-              Sources
-            </p>
-            <div className="flex flex-col gap-1.5">
-              {message.sources.map((source, i) => (
-                <CitationCard key={i} source={source} index={i} />
-              ))}
+        {!message.streaming && message.sources && message.sources.length > 0 && (() => {
+          // Deduplicate by base page URL (strip fragment/hash)
+          const seen = new Set<string>();
+          const uniqueSources = message.sources!.filter((s) => {
+            try {
+              const u = new URL(s.url);
+              const baseUrl = u.origin + u.pathname;
+              if (seen.has(baseUrl)) return false;
+              seen.add(baseUrl);
+              return true;
+            } catch {
+              if (seen.has(s.url)) return false;
+              seen.add(s.url);
+              return true;
+            }
+          });
+
+          const getLabel = (s: Source) => {
+            if (s.sectionHeading) return s.sectionHeading;
+            try {
+              const u = new URL(s.url);
+              const parts = u.pathname.replace(/\/$/, "").split("/").filter(Boolean);
+              return parts.length > 0
+                ? decodeURIComponent(parts[parts.length - 1]).replace(/[-_]/g, " ")
+                : u.hostname.replace("www.", "");
+            } catch {
+              return s.url;
+            }
+          };
+
+          return (
+            <div className="w-full space-y-1.5">
+              <div className="px-3 py-2.5 rounded-xl border border-border bg-card text-xs space-y-1.5">
+                <p className="flex items-center gap-1 text-muted-foreground font-medium">
+                  <BookOpen className="w-3 h-3" />
+                  Sources
+                </p>
+                <ol className="space-y-1">
+                  {uniqueSources.map((s, i) => (
+                    <li key={i} className="flex items-start gap-1.5">
+                      <span className="shrink-0 text-muted-foreground tabular-nums">{i + 1}.</span>
+                      <a
+                        href={s.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="group flex items-center gap-1 text-primary hover:underline underline-offset-2 leading-snug"
+                      >
+                        <span className="line-clamp-1">{getLabel(s)}</span>
+                        <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <div>
+                <p className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1">
+                  <BookOpen className="w-3 h-3" />
+                  Excerpts
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  {message.sources!.map((source, i) => (
+                    <CitationCard key={i} source={source} index={i} />
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );
