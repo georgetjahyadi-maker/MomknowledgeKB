@@ -5,6 +5,7 @@ import {
   kbConversationsTable,
   kbMessagesTable,
   type MessageSource,
+  type MessagePassage,
 } from "@workspace/db";
 import { eq, asc, desc } from "drizzle-orm";
 import {
@@ -126,6 +127,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
         role: "assistant",
         content: noContextAnswer,
         sources: [],
+        passages: [],
       });
 
       await db
@@ -138,6 +140,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
         type: "done",
         answer: noContextAnswer,
         sources: [],
+        passages: [],
         perfStats: {
           retrieval: stats,
           llmMs: 0,
@@ -168,6 +171,7 @@ router.post("/kb/conversations/:id/messages", async (req, res) => {
       role: "assistant",
       content: fullAnswer,
       sources: sources as MessageSource[],
+      passages: passages as MessagePassage[],
     });
 
     await db

@@ -10,6 +10,11 @@ export interface MessageSource {
   sectionHeading?: string | null;
 }
 
+export interface MessagePassage {
+  url: string;
+  sectionHeading?: string | null;
+}
+
 export const kbConversationsTable = pgTable("kb_conversations", {
   id: text("id").primaryKey().default(sql`gen_random_uuid()`),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -24,6 +29,7 @@ export const kbMessagesTable = pgTable("kb_messages", {
   role: text("role").notNull(),
   content: text("content").notNull(),
   sources: jsonb("sources").$type<MessageSource[]>(),
+  passages: jsonb("passages").$type<MessagePassage[]>(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [
   index("kb_messages_conversation_id_idx").on(table.conversationId),
