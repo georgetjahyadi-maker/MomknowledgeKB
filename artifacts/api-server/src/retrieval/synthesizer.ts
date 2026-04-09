@@ -86,7 +86,7 @@ export async function synthesizeAnswer(
 
   const response = await anthropic.messages.create({
     model,
-    max_tokens: 1024,
+    max_tokens: 600,
     system: SYSTEM_PROMPT,
     messages,
   });
@@ -118,7 +118,7 @@ export async function* synthesizeAnswerStream(
 
   const stream = await anthropic.messages.create({
     model,
-    max_tokens: 1024,
+    max_tokens: 600,
     system: SYSTEM_PROMPT,
     messages,
     stream: true,

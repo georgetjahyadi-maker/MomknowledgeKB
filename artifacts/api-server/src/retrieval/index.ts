@@ -40,7 +40,7 @@ export async function retrieve(
     keywordTopK = 20,
     vectorTopK = 20,
     graphMaxResults = 10,
-    finalTopN = 10,
+    finalTopN = 6,
   } = options;
 
   const totalStart = performance.now();
