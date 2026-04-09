@@ -471,14 +471,14 @@ function MessageBubble({ message }: { message: Message }) {
         )}
 
         {!message.streaming && message.sources && message.sources.length > 0 && (() => {
-          // Deduplicate by base page URL (strip fragment/hash)
+          // Deduplicate by page URL stripping only the fragment/hash (query params kept)
           const seen = new Set<string>();
           const uniqueSources = message.sources!.filter((s) => {
             try {
               const u = new URL(s.url);
-              const baseUrl = u.origin + u.pathname;
-              if (seen.has(baseUrl)) return false;
-              seen.add(baseUrl);
+              const key = u.origin + u.pathname + u.search;
+              if (seen.has(key)) return false;
+              seen.add(key);
               return true;
             } catch {
               if (seen.has(s.url)) return false;
@@ -491,10 +491,9 @@ function MessageBubble({ message }: { message: Message }) {
             if (s.sectionHeading) return s.sectionHeading;
             try {
               const u = new URL(s.url);
-              const parts = u.pathname.replace(/\/$/, "").split("/").filter(Boolean);
-              return parts.length > 0
-                ? decodeURIComponent(parts[parts.length - 1]).replace(/[-_]/g, " ")
-                : u.hostname.replace("www.", "");
+              const host = u.hostname.replace("www.", "");
+              const path = decodeURIComponent(u.pathname.replace(/\/$/, "")).replace(/[-_]/g, " ");
+              return path && path !== "/" ? `${host}${path}` : host;
             } catch {
               return s.url;
             }
