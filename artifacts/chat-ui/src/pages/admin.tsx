@@ -1492,6 +1492,12 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
           const evtType = evt.type as string;
           const evtUrl = evt.url as string | undefined;
 
+          if (evtType === "complete") {
+            setSummary({ total: files.length, succeeded, failed });
+            onIngestComplete();
+            continue;
+          }
+
           if (!evtUrl) continue;
 
           const filename = evtUrl.split("/").pop() ?? evtUrl;
@@ -1524,11 +1530,6 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
               });
               return next;
             });
-          }
-
-          if (evtType === "complete") {
-            setSummary({ total: files.length, succeeded, failed });
-            onIngestComplete();
           }
         }
       }
