@@ -1,5 +1,5 @@
-import { Router, type IRouter } from "express";
-import multer from "multer";
+import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
+import multer, { MulterError } from "multer";
 import {
   ingestUploadedFiles,
   tryAcquireIngestionLock,
@@ -33,12 +33,40 @@ const upload = multer({
     if (isAllowed(file)) {
       cb(null, true);
     } else {
-      cb(new Error(`Unsupported file type: ${file.mimetype} (${file.originalname}). Allowed: PDF, DOCX, TXT`));
+      cb(new MulterError("LIMIT_UNEXPECTED_FILE", file.originalname));
     }
   },
 });
 
-router.post("/kb/uploads", upload.array("files", MAX_FILES), async (req, res) => {
+const uploadMiddleware = upload.array("files", MAX_FILES);
+
+router.post("/kb/uploads", (req: Request, res: Response, next: NextFunction) => {
+  uploadMiddleware(req, res, (err) => {
+    if (err instanceof MulterError) {
+      let message: string;
+      switch (err.code) {
+        case "LIMIT_FILE_SIZE":
+          message = `File too large: "${err.field ?? "unknown"}". Maximum size is 20 MB per file.`;
+          break;
+        case "LIMIT_FILE_COUNT":
+          message = `Too many files. Maximum is ${MAX_FILES} files per upload.`;
+          break;
+        case "LIMIT_UNEXPECTED_FILE":
+          message = `Unsupported file type: "${err.field ?? "unknown"}". Allowed formats: PDF, DOCX, TXT.`;
+          break;
+        default:
+          message = `Upload error: ${err.message}`;
+      }
+      res.status(400).json({ error: message });
+      return;
+    }
+    if (err instanceof Error) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    next();
+  });
+}, async (req: Request, res: Response) => {
   const files = req.files as Express.Multer.File[] | undefined;
 
   if (!files || files.length === 0) {

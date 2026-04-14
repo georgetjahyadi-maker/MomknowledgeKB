@@ -1387,17 +1387,30 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
 
   function addFiles(incoming: FileList | File[]) {
     const arr = Array.from(incoming);
+    const oversized = arr.filter((f) => f.size > 20 * 1024 * 1024);
     const allowed = arr.filter((f) => {
+      if (f.size > 20 * 1024 * 1024) return false;
       const ext = f.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
       return [".pdf", ".docx", ".txt"].includes(ext);
     });
-    if (allowed.length < arr.length) {
-      setError("Some files were skipped — only PDF, DOCX, and TXT are supported.");
+
+    const messages: string[] = [];
+    if (oversized.length > 0) {
+      messages.push(`${oversized.length} file${oversized.length > 1 ? "s" : ""} skipped — max 20 MB per file.`);
     }
+    if (allowed.length < arr.length - oversized.length) {
+      messages.push("Some files were skipped — only PDF, DOCX, and TXT are supported.");
+    }
+    if (messages.length > 0) setError(messages.join(" "));
+
     setFiles((prev) => {
       const names = new Set(prev.map((f) => f.name));
       const merged = [...prev, ...allowed.filter((f) => !names.has(f.name))];
-      return merged.slice(0, 10);
+      if (merged.length > 10) {
+        setError((e) => (e ? e + " Maximum 10 files per upload — extras were removed." : "Maximum 10 files per upload — extras were removed."));
+        return merged.slice(0, 10);
+      }
+      return merged;
     });
   }
 
