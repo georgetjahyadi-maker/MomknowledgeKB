@@ -17,6 +17,7 @@ import { extractTextViaVision } from "./vision-extractor.js";
 import { chunkText } from "./chunker.js";
 import { generateEmbedding } from "./embedder.js";
 import { extractEntities } from "./entity-extractor.js";
+import mammoth from "mammoth";
 
 export type IngestionEventType =
   | "start"
@@ -656,4 +657,114 @@ async function updateSourceUrlLastScanned(urls: string[]): Promise<void> {
         .where(eq(kbSourceUrlsTable.id, source.id));
     }
   }
+}
+
+export interface UploadedFile {
+  originalname: string;
+  mimetype: string;
+  buffer: Buffer;
+}
+
+async function extractTextFromUpload(
+  file: UploadedFile
+): Promise<{ text: string; type: "pdf" | "page"; pageCount?: number } | null> {
+  const { mimetype, buffer, originalname } = file;
+
+  if (
+    mimetype === "application/pdf" ||
+    originalname.toLowerCase().endsWith(".pdf")
+  ) {
+    const result = await extractPdfText(buffer);
+    if (!result || result.text.length < 50) {
+      const visionResult = await extractTextViaVision(buffer, originalname);
+      if (!visionResult || visionResult.text.length < 50) return null;
+      return { text: visionResult.text, type: "pdf", pageCount: visionResult.pageCount };
+    }
+    return { text: result.text, type: "pdf", pageCount: result.pageCount };
+  }
+
+  if (
+    mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    originalname.toLowerCase().endsWith(".docx")
+  ) {
+    try {
+      const result = await mammoth.extractRawText({ buffer });
+      const text = result.value.replace(/\s+/g, " ").trim();
+      if (text.length < 50) return null;
+      return { text, type: "page" };
+    } catch {
+      return null;
+    }
+  }
+
+  if (
+    mimetype === "text/plain" ||
+    originalname.toLowerCase().endsWith(".txt")
+  ) {
+    const text = buffer.toString("utf-8").replace(/\r\n/g, "\n").trim();
+    if (text.length < 50) return null;
+    return { text, type: "page" };
+  }
+
+  return null;
+}
+
+export async function ingestUploadedFiles(
+  files: UploadedFile[],
+  onEvent: (event: IngestionEvent) => void
+): Promise<void> {
+  onEvent({ type: "start", url: "", totalUrls: files.length });
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const uuid = crypto.randomUUID();
+    const sanitizedName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const syntheticUrl = `upload://${uuid}/${sanitizedName}`;
+
+    onEvent({ type: "extracting", url: syntheticUrl, processedUrls: i, totalUrls: files.length });
+
+    try {
+      const extracted = await extractTextFromUpload(file);
+      if (!extracted) {
+        onEvent({
+          type: "failed",
+          url: syntheticUrl,
+          message: "Could not extract text from file",
+          processedUrls: i + 1,
+          totalUrls: files.length,
+        });
+        continue;
+      }
+
+      onEvent({ type: "chunking", url: syntheticUrl, processedUrls: i, totalUrls: files.length });
+      const docId = await storeDocument(
+        syntheticUrl,
+        file.originalname,
+        extracted.type,
+        extracted.text,
+        extracted.pageCount,
+        null
+      );
+
+      onEvent({ type: "embedding", url: syntheticUrl, processedUrls: i, totalUrls: files.length });
+      const chunkCount = await storeChunksAndEmbeddings(docId, syntheticUrl, extracted.text);
+
+      onEvent({ type: "graphing", url: syntheticUrl, processedUrls: i, totalUrls: files.length });
+      await storeEntityGraphForDoc(docId);
+
+      onEvent({ type: "done", url: syntheticUrl, docId, chunkCount, processedUrls: i + 1, totalUrls: files.length });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onEvent({ type: "failed", url: syntheticUrl, message: msg, processedUrls: i + 1, totalUrls: files.length });
+    }
+  }
+
+  try {
+    await runCrossDocumentRelationshipPass();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[WARN] Cross-document relationship pass failed after upload: ${msg}`);
+  }
+
+  onEvent({ type: "complete", url: "", processedUrls: files.length, totalUrls: files.length });
 }

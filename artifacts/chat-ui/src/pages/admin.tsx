@@ -18,6 +18,8 @@ import {
   XCircle,
   Download,
   Filter,
+  UploadCloud,
+  X,
 } from "lucide-react";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
@@ -79,7 +81,7 @@ interface PendingScanResults {
   resources: DiscoveredResource[];
 }
 
-type Tab = "sources" | "ingest" | "library";
+type Tab = "sources" | "ingest" | "upload" | "library";
 
 type DocPhase =
   | "queued"
@@ -1360,6 +1362,343 @@ function IngestTab({
   );
 }
 
+type UploadPhase = "pending" | "extracting" | "chunking" | "embedding" | "graphing" | "done" | "failed";
+
+interface UploadFileStatus {
+  name: string;
+  phase: UploadPhase;
+  chunkCount?: number;
+  message?: string;
+}
+
+function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
+  const [dragging, setDragging] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [fileStatuses, setFileStatuses] = useState<Map<string, UploadFileStatus>>(new Map());
+  const [summary, setSummary] = useState<{ total: number; succeeded: number; failed: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => { if (abortRef.current) abortRef.current.abort(); };
+  }, []);
+
+  function addFiles(incoming: FileList | File[]) {
+    const arr = Array.from(incoming);
+    const allowed = arr.filter((f) => {
+      const ext = f.name.toLowerCase().match(/\.[^.]+$/)?.[0] ?? "";
+      return [".pdf", ".docx", ".txt"].includes(ext);
+    });
+    if (allowed.length < arr.length) {
+      setError("Some files were skipped — only PDF, DOCX, and TXT are supported.");
+    }
+    setFiles((prev) => {
+      const names = new Set(prev.map((f) => f.name));
+      const merged = [...prev, ...allowed.filter((f) => !names.has(f.name))];
+      return merged.slice(0, 10);
+    });
+  }
+
+  function removeFile(name: string) {
+    setFiles((prev) => prev.filter((f) => f.name !== name));
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    addFiles(e.dataTransfer.files);
+  }
+
+  function handleDragOver(e: React.DragEvent) {
+    e.preventDefault();
+    setDragging(true);
+  }
+
+  function handleDragLeave() {
+    setDragging(false);
+  }
+
+  function phaseLabel(status: UploadFileStatus): string {
+    switch (status.phase) {
+      case "pending": return "Pending";
+      case "extracting": return "Extracting text…";
+      case "chunking": return "Chunking…";
+      case "embedding": return "Embedding…";
+      case "graphing": return "Building graph…";
+      case "done": return `Done${status.chunkCount != null ? ` (${status.chunkCount} chunks)` : ""}`;
+      case "failed": return `Failed${status.message ? `: ${status.message}` : ""}`;
+    }
+  }
+
+  function phaseColor(phase: UploadPhase): string {
+    if (phase === "done") return "text-green-600 dark:text-green-400";
+    if (phase === "failed") return "text-destructive";
+    if (phase === "pending") return "text-muted-foreground";
+    return "text-primary";
+  }
+
+  async function handleUpload() {
+    if (files.length === 0 || uploading) return;
+    setUploading(true);
+    setSummary(null);
+    setError(null);
+
+    const initialStatuses = new Map<string, UploadFileStatus>(
+      files.map((f) => [f.name, { name: f.name, phase: "pending" as UploadPhase }])
+    );
+    setFileStatuses(initialStatuses);
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    const formData = new FormData();
+    for (const f of files) formData.append("files", f, f.name);
+
+    let succeeded = 0;
+    let failed = 0;
+
+    try {
+      const res = await fetch(api("/kb/uploads"), {
+        method: "POST",
+        body: formData,
+        signal: ctrl.signal,
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? "Upload failed");
+        setUploading(false);
+        return;
+      }
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          let evt: Record<string, unknown>;
+          try { evt = JSON.parse(line.slice(6)); } catch { continue; }
+
+          const evtType = evt.type as string;
+          const evtUrl = evt.url as string | undefined;
+
+          if (!evtUrl) continue;
+
+          const filename = evtUrl.split("/").pop() ?? evtUrl;
+          const matchedFile = files.find((f) => {
+            const sanitized = f.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+            return sanitized === filename || f.name === filename;
+          });
+          const key = matchedFile?.name ?? filename;
+
+          const phaseMap: Record<string, UploadPhase> = {
+            extracting: "extracting",
+            chunking: "chunking",
+            embedding: "embedding",
+            graphing: "graphing",
+            done: "done",
+            failed: "failed",
+          };
+
+          if (evtType in phaseMap) {
+            const phase = phaseMap[evtType];
+            if (phase === "done") succeeded++;
+            if (phase === "failed") failed++;
+            setFileStatuses((prev) => {
+              const next = new Map(prev);
+              next.set(key, {
+                name: key,
+                phase,
+                chunkCount: evt.chunkCount as number | undefined,
+                message: evt.message as string | undefined,
+              });
+              return next;
+            });
+          }
+
+          if (evtType === "complete") {
+            setSummary({ total: files.length, succeeded, failed });
+            onIngestComplete();
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
+      setError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+      abortRef.current = null;
+    }
+  }
+
+  function handleReset() {
+    setFiles([]);
+    setFileStatuses(new Map());
+    setSummary(null);
+    setError(null);
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold text-foreground">Upload Files</h2>
+        <p className="text-xs text-muted-foreground">PDF, DOCX, TXT · max 20 MB · up to 10 files</p>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1">{error}</span>
+          <button onClick={() => setError(null)} className="hover:opacity-70">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {!uploading && !summary && (
+        <>
+          <div
+            onDrop={handleDrop}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onClick={() => inputRef.current?.click()}
+            className={`relative flex flex-col items-center justify-center gap-3 px-6 py-10 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${
+              dragging
+                ? "border-primary bg-primary/5"
+                : "border-border hover:border-primary/50 hover:bg-muted/30"
+            }`}
+          >
+            <UploadCloud className={`w-8 h-8 ${dragging ? "text-primary" : "text-muted-foreground"}`} />
+            <div className="text-center">
+              <p className="text-sm font-medium text-foreground">
+                Drop files here or <span className="text-primary">browse</span>
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">PDF, DOCX, TXT up to 20 MB each</p>
+            </div>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept=".pdf,.docx,.txt"
+              className="sr-only"
+              onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }}
+            />
+          </div>
+
+          {files.length > 0 && (
+            <div className="border border-border rounded-xl overflow-hidden">
+              {files.map((f) => (
+                <div key={f.name} className="flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-0 hover:bg-muted/10">
+                  <FileText className="w-4 h-4 shrink-0 text-muted-foreground" />
+                  <span className="flex-1 text-sm text-foreground truncate">{f.name}</span>
+                  <span className="text-xs text-muted-foreground shrink-0">
+                    {f.size < 1024 * 1024
+                      ? `${(f.size / 1024).toFixed(1)} KB`
+                      : `${(f.size / (1024 * 1024)).toFixed(1)} MB`}
+                  </span>
+                  <button
+                    onClick={() => removeFile(f.name)}
+                    className="text-muted-foreground hover:text-destructive transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <button
+            onClick={handleUpload}
+            disabled={files.length === 0}
+            className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+          >
+            <UploadCloud className="w-4 h-4" />
+            Upload & Ingest ({files.length} file{files.length !== 1 ? "s" : ""})
+          </button>
+        </>
+      )}
+
+      {uploading && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            Processing files…
+          </div>
+          <div className="border border-border rounded-xl overflow-hidden">
+            {Array.from(fileStatuses.values()).map((status) => (
+              <div key={status.name} className="flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-0">
+                {status.phase === "done" ? (
+                  <CheckCircle className="w-4 h-4 shrink-0 text-green-600" />
+                ) : status.phase === "failed" ? (
+                  <XCircle className="w-4 h-4 shrink-0 text-destructive" />
+                ) : status.phase === "pending" ? (
+                  <div className="w-4 h-4 shrink-0 rounded-full border-2 border-border" />
+                ) : (
+                  <Loader2 className="w-4 h-4 shrink-0 animate-spin text-primary" />
+                )}
+                <span className="flex-1 text-sm text-foreground truncate">{status.name}</span>
+                <span className={`text-xs shrink-0 ${phaseColor(status.phase)}`}>
+                  {phaseLabel(status)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {summary && !uploading && (
+        <div className="space-y-4">
+          <div className={`flex items-center gap-3 px-4 py-3 rounded-lg border text-sm ${
+            summary.failed > 0
+              ? "bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800"
+              : "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800"
+          }`}>
+            <CheckCircle className={`w-4 h-4 shrink-0 ${summary.failed > 0 ? "text-yellow-600" : "text-green-600"}`} />
+            <span className={summary.failed > 0 ? "text-yellow-800 dark:text-yellow-300" : "text-green-800 dark:text-green-300"}>
+              Upload complete: {summary.succeeded} succeeded
+              {summary.failed > 0 ? `, ${summary.failed} failed` : ""} of {summary.total} file{summary.total !== 1 ? "s" : ""}.
+            </span>
+          </div>
+
+          <div className="border border-border rounded-xl overflow-hidden">
+            {Array.from(fileStatuses.values()).map((status) => (
+              <div key={status.name} className="flex items-center gap-3 px-4 py-2.5 border-b border-border last:border-0">
+                {status.phase === "done" ? (
+                  <CheckCircle className="w-4 h-4 shrink-0 text-green-600" />
+                ) : (
+                  <XCircle className="w-4 h-4 shrink-0 text-destructive" />
+                )}
+                <span className="flex-1 text-sm text-foreground truncate">{status.name}</span>
+                <span className={`text-xs shrink-0 ${phaseColor(status.phase)}`}>
+                  {phaseLabel(status)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <button
+            onClick={handleReset}
+            className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors"
+          >
+            <UploadCloud className="w-4 h-4" />
+            Upload More Files
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LibraryTab({ refreshSignal }: { refreshSignal: number }) {
   const [docs, setDocs] = useState<KbDocument[]>([]);
   const [total, setTotal] = useState(0);
@@ -1600,6 +1939,7 @@ export default function AdminPage() {
   const TABS: { id: Tab; label: string }[] = [
     { id: "sources", label: "Sources" },
     { id: "ingest", label: "Ingest" },
+    { id: "upload", label: "Upload Files" },
     { id: "library", label: "Library" },
   ];
 
@@ -1655,6 +1995,9 @@ export default function AdminPage() {
                 onClearPrefill={() => { setIngestUrl(""); setIngestSourceId(null); setIngestPrefillResources(null); }}
                 onIngestComplete={handleIngestComplete}
               />
+            )}
+            {tab === "upload" && (
+              <UploadTab onIngestComplete={handleIngestComplete} />
             )}
             {tab === "library" && (
               <LibraryTab refreshSignal={libraryRefresh} />
