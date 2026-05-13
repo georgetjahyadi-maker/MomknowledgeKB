@@ -6,10 +6,11 @@ import {
   kbGraphEdgesTable,
 } from "@workspace/db";
 import { eq, ilike, and, sql, count, desc, or } from "drizzle-orm";
+import { adminAuth } from "../middleware/adminAuth.js";
 
 const router: IRouter = Router();
 
-router.get("/kb/documents", async (req, res) => {
+router.get("/kb/documents", adminAuth, async (req, res) => {
   const page = Math.max(1, parseInt(String(req.query.page ?? "1"), 10));
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit ?? "20"), 10)));
   const offset = (page - 1) * limit;
@@ -75,7 +76,7 @@ router.get("/kb/documents", async (req, res) => {
   }
 });
 
-router.delete("/kb/documents/:id", async (req, res) => {
+router.delete("/kb/documents/:id", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid document ID" });

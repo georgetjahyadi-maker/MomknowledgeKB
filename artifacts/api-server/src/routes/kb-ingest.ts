@@ -5,6 +5,7 @@ import {
   releaseIngestionLock,
 } from "../ingestion/ingestion-service.js";
 import { assertSafeUrl, SsrfError } from "../ingestion/ssrf-guard.js";
+import { adminAuth } from "../middleware/adminAuth.js";
 import { z } from "zod";
 
 const router: IRouter = Router();
@@ -14,7 +15,7 @@ const ingestSchema = z.object({
   sourceId: z.number().int().positive().optional(),
 });
 
-router.post("/kb/ingest", async (req, res) => {
+router.post("/kb/ingest", adminAuth, async (req, res) => {
   const parsed = ingestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request body", details: parsed.error.flatten() });

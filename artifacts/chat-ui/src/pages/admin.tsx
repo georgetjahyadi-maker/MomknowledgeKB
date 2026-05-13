@@ -32,6 +32,18 @@ function api(path: string) {
   return `${apiBase}${path}`;
 }
 
+const ADMIN_API_KEY = import.meta.env.VITE_ADMIN_API_KEY ?? "";
+
+function apiFetch(url: string, options?: RequestInit): Promise<Response> {
+  return fetch(url, {
+    ...options,
+    headers: {
+      ...(options?.headers as Record<string, string> | undefined),
+      ...(ADMIN_API_KEY ? { Authorization: `Bearer ${ADMIN_API_KEY}` } : {}),
+    },
+  });
+}
+
 interface KbStatus {
   documentCount: number;
   chunkCount: number;
@@ -177,9 +189,9 @@ function SourceDetailPanel({
     setLoading(true);
     try {
       const [statsRes, docsRes, pendingRes] = await Promise.all([
-        fetch(api(`/kb/sources/${source.id}`)),
-        fetch(api(`/kb/sources/${source.id}/documents?page=${page}&limit=${LIMIT}`)),
-        fetch(api(`/kb/sources/${source.id}/pending`)),
+        apiFetch(api(`/kb/sources/${source.id}`)),
+        apiFetch(api(`/kb/sources/${source.id}/documents?page=${page}&limit=${LIMIT}`)),
+        apiFetch(api(`/kb/sources/${source.id}/pending`)),
       ]);
       if (statsRes.ok) {
         const d = await statsRes.json();
@@ -230,7 +242,7 @@ function SourceDetailPanel({
     let totalCount = total;
 
     try {
-      const res = await fetch(api(`/kb/sources/${source.id}/reingest`), {
+      const res = await apiFetch(api(`/kb/sources/${source.id}/reingest`), {
         method: "POST",
         signal: ctrl.signal,
       });
@@ -518,7 +530,7 @@ function SourcesTab({
   const loadSources = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(api("/kb/sources"));
+      const res = await apiFetch(api("/kb/sources"));
       if (res.ok) setSources(await res.json());
     } finally {
       setLoading(false);
@@ -534,7 +546,7 @@ function SourcesTab({
     setAddError(null);
     setAdding(true);
     try {
-      const res = await fetch(api("/kb/sources"), {
+      const res = await apiFetch(api("/kb/sources"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: addName, url: addUrl, defaultDepth: addDepth }),
@@ -558,7 +570,7 @@ function SourcesTab({
     if (!confirm("Remove this source entry? This does not delete ingested documents.")) return;
     setDeletingId(id);
     try {
-      await fetch(api(`/kb/sources/${id}`), { method: "DELETE" });
+      await apiFetch(api(`/kb/sources/${id}`), { method: "DELETE" });
       setSources((s) => s.filter((src) => src.id !== id));
       if (expandedId === id) setExpandedId(null);
     } finally {
@@ -805,7 +817,7 @@ function IngestTab({
     onClearPrefill();
 
     try {
-      const res = await fetch(api("/kb/scan-url"), {
+      const res = await apiFetch(api("/kb/scan-url"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: scanUrl, depth: scanDepth }),
@@ -872,7 +884,7 @@ function IngestTab({
     regraphAbortRef.current = ctrl;
 
     try {
-      const res = await fetch(api("/kb/regraph"), {
+      const res = await apiFetch(api("/kb/regraph"), {
         method: "POST",
         signal: ctrl.signal,
       });
@@ -971,7 +983,7 @@ function IngestTab({
     let doneCount = 0;
 
     try {
-      const res = await fetch(api("/kb/ingest"), {
+      const res = await apiFetch(api("/kb/ingest"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ urls: toIngest, ...(activeSourceId != null ? { sourceId: activeSourceId } : {}) }),
@@ -1473,7 +1485,7 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
     let failed = 0;
 
     try {
-      const res = await fetch(api("/kb/uploads"), {
+      const res = await apiFetch(api("/kb/uploads"), {
         method: "POST",
         body: formData,
         signal: ctrl.signal,
@@ -1733,7 +1745,7 @@ function LibraryTab({ refreshSignal }: { refreshSignal: number }) {
       });
       if (search) params.set("q", search);
       if (typeFilter !== "all") params.set("type", typeFilter);
-      const res = await fetch(api(`/kb/documents?${params}`));
+      const res = await apiFetch(api(`/kb/documents?${params}`));
       if (res.ok) {
         const data = await res.json();
         const docsData = data.data ?? data.docs ?? [];
@@ -1764,7 +1776,7 @@ function LibraryTab({ refreshSignal }: { refreshSignal: number }) {
       return;
     setDeletingId(id);
     try {
-      await fetch(api(`/kb/documents/${id}`), { method: "DELETE" });
+      await apiFetch(api(`/kb/documents/${id}`), { method: "DELETE" });
       loadDocs();
     } finally {
       setDeletingId(null);
@@ -1915,7 +1927,7 @@ export default function AdminPage() {
 
   const loadStatus = useCallback(async () => {
     try {
-      const res = await fetch(api("/kb/status"));
+      const res = await apiFetch(api("/kb/status"));
       if (res.ok) setStatus(await res.json());
     } catch {}
   }, []);

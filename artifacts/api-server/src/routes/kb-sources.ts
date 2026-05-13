@@ -8,6 +8,7 @@ import {
   releaseIngestionLock,
 } from "../ingestion/ingestion-service.js";
 import { assertSafeUrl, SsrfError } from "../ingestion/ssrf-guard.js";
+import { adminAuth } from "../middleware/adminAuth.js";
 import { z } from "zod";
 
 const router: IRouter = Router();
@@ -35,7 +36,7 @@ function sourcePrefixCondition(sourceId: number, sourceUrl: string) {
   );
 }
 
-router.get("/kb/sources", async (req, res) => {
+router.get("/kb/sources", adminAuth, async (req, res) => {
   try {
     const sources = await db
       .select()
@@ -48,7 +49,7 @@ router.get("/kb/sources", async (req, res) => {
   }
 });
 
-router.get("/kb/sources/:id", async (req, res) => {
+router.get("/kb/sources/:id", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid source ID" });
@@ -90,7 +91,7 @@ router.get("/kb/sources/:id", async (req, res) => {
   }
 });
 
-router.get("/kb/sources/:id/documents", async (req, res) => {
+router.get("/kb/sources/:id/documents", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid source ID" });
@@ -155,7 +156,7 @@ router.get("/kb/sources/:id/documents", async (req, res) => {
   }
 });
 
-router.get("/kb/sources/:id/pending", async (req, res) => {
+router.get("/kb/sources/:id/pending", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid source ID" });
@@ -174,7 +175,6 @@ router.get("/kb/sources/:id/pending", async (req, res) => {
       return;
     }
 
-    // Find the latest scan timestamp for this source
     const [latestRow] = await db
       .select({ maxScannedAt: max(kbScanResultsTable.scannedAt) })
       .from(kbScanResultsTable)
@@ -185,7 +185,6 @@ router.get("/kb/sources/:id/pending", async (req, res) => {
       return;
     }
 
-    // Fetch only the rows from the latest scan batch (same timestamp = same batch)
     const scanResults = await db
       .select()
       .from(kbScanResultsTable)
@@ -196,7 +195,6 @@ router.get("/kb/sources/:id/pending", async (req, res) => {
         )
       );
 
-    // Compute alreadyIngested by checking kb_documents
     const ingestedDocs = await db
       .select({ url: kbDocumentsTable.url })
       .from(kbDocumentsTable);
@@ -219,7 +217,7 @@ router.get("/kb/sources/:id/pending", async (req, res) => {
   }
 });
 
-router.post("/kb/sources/:id/reingest", async (req, res) => {
+router.post("/kb/sources/:id/reingest", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid source ID" });
@@ -296,7 +294,7 @@ router.post("/kb/sources/:id/reingest", async (req, res) => {
   }
 });
 
-router.post("/kb/sources", async (req, res) => {
+router.post("/kb/sources", adminAuth, async (req, res) => {
   const parsed = createSourceSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request body", details: parsed.error.flatten() });
@@ -324,7 +322,7 @@ router.post("/kb/sources", async (req, res) => {
   }
 });
 
-router.patch("/kb/sources/:id", async (req, res) => {
+router.patch("/kb/sources/:id", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid source ID" });
@@ -372,7 +370,7 @@ router.patch("/kb/sources/:id", async (req, res) => {
   }
 });
 
-router.delete("/kb/sources/:id", async (req, res) => {
+router.delete("/kb/sources/:id", adminAuth, async (req, res) => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) {
     res.status(400).json({ error: "Invalid source ID" });

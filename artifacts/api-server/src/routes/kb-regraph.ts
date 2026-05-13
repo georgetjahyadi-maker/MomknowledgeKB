@@ -4,10 +4,11 @@ import {
   tryAcquireIngestionLock,
   releaseIngestionLock,
 } from "../ingestion/ingestion-service.js";
+import { adminAuth } from "../middleware/adminAuth.js";
 
 const router: IRouter = Router();
 
-router.post("/kb/regraph", async (req, res) => {
+router.post("/kb/regraph", adminAuth, async (req, res) => {
   const lockClient = await tryAcquireIngestionLock();
   if (!lockClient) {
     res.status(409).json({ error: "An ingestion or re-graph job is already running" });

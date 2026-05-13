@@ -6,6 +6,7 @@ import {
   releaseIngestionLock,
   type UploadedFile,
 } from "../ingestion/ingestion-service.js";
+import { adminAuth } from "../middleware/adminAuth.js";
 
 const router: IRouter = Router();
 
@@ -40,7 +41,7 @@ const upload = multer({
 
 const uploadMiddleware = upload.array("files", MAX_FILES);
 
-router.post("/kb/uploads", (req: Request, res: Response, next: NextFunction) => {
+router.post("/kb/uploads", adminAuth, (req: Request, res: Response, next: NextFunction) => {
   uploadMiddleware(req, res, (err) => {
     if (err instanceof MulterError) {
       let message: string;
