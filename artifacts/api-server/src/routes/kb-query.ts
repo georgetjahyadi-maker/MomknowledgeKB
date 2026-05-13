@@ -10,7 +10,37 @@ const QueryBodySchema = z.object({
   model: z.enum(SUPPORTED_MODELS).optional(),
 });
 
+function validateApiKey(
+  req: Parameters<Parameters<typeof router.post>[1]>[0],
+  res: Parameters<Parameters<typeof router.post>[1]>[1]
+): boolean {
+  const expectedKey = process.env["KB_QUERY_API_KEY"];
+  if (!expectedKey) {
+    res.status(500).json({ error: "API key not configured on server" });
+    return false;
+  }
+
+  const authHeader = req.headers["authorization"];
+  const headerKey = req.headers["x-api-key"] as string | undefined;
+
+  let providedKey: string | undefined;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    providedKey = authHeader.slice(7);
+  } else if (headerKey) {
+    providedKey = headerKey;
+  }
+
+  if (!providedKey || providedKey !== expectedKey) {
+    res.status(401).json({ error: "Unauthorized: valid API key required" });
+    return false;
+  }
+
+  return true;
+}
+
 router.post("/kb/query", async (req, res) => {
+  if (!validateApiKey(req, res)) return;
+
   const parsed = QueryBodySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request", details: parsed.error.issues });
