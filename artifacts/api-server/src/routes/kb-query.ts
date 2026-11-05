@@ -1,7 +1,11 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
-import { retrieve, synthesizeAnswer } from "../retrieval/index.js";
+import { retrieve, synthesizeAnswer, assessAnswerability, NO_MATCH_ANSWER } from "../retrieval/index.js";
 import { SUPPORTED_MODELS, DEFAULT_MODEL } from "../retrieval/synthesizer.js";
+import {
+  createNoMatchQueryResponse,
+  createQueryResponse,
+} from "../retrieval/answerability-helpers.js";
 import { adminAuth } from "../middleware/adminAuth.js";
 
 const router: IRouter = Router();
@@ -24,22 +28,23 @@ router.post("/kb/query", adminAuth, async (req, res) => {
     const { chunks } = await retrieve(question);
 
     if (chunks.length === 0) {
-      res.json({
-        answer:
-          "I don't have sufficient information in the knowledge base to answer this question. The knowledge base may not have been ingested yet, or this topic may not be covered.",
-        sources: [],
-        retrievedChunks: 0,
-      });
+      res.json(createNoMatchQueryResponse(0));
       return;
     }
 
-    const { answer, sources } = await synthesizeAnswer(question, chunks, [], model);
+    const supportingChunks = await assessAnswerability(question, chunks, [], model);
+    if (!supportingChunks) {
+      res.json(createNoMatchQueryResponse(chunks.length));
+      return;
+    }
 
-    res.json({
-      answer,
-      sources,
-      retrievedChunks: chunks.length,
-    });
+    const { answer, sources } = await synthesizeAnswer(question, supportingChunks, [], model);
+    if (answer.trim() === NO_MATCH_ANSWER) {
+      res.json(createNoMatchQueryResponse(chunks.length));
+      return;
+    }
+
+    res.json(createQueryResponse(answer, sources, chunks.length));
   } catch (err) {
     req.log.error({ err }, "Query failed");
     res.status(500).json({ error: "Failed to process query" });

@@ -11,11 +11,17 @@ import { eq, asc, desc } from "drizzle-orm";
 import {
   retrieve,
   synthesizeAnswerStream,
+  assessAnswerability,
   extractSources,
   extractPassages,
   type ConversationTurn,
   type Passage,
 } from "../retrieval/index.js";
+import {
+  AnswerStreamGuard,
+  createNoMatchCompletionEvent,
+  NO_MATCH_ANSWER,
+} from "../retrieval/answerability-helpers.js";
 import { SUPPORTED_MODELS, DEFAULT_MODEL, type SupportedModel } from "../retrieval/synthesizer.js";
 import { rateLimiter } from "../middleware/rateLimiter.js";
 
@@ -127,8 +133,7 @@ router.post(
       const { chunks, stats } = await retrieve(message);
 
       if (chunks.length === 0) {
-        const noContextAnswer =
-          "I don't have sufficient information in the knowledge base to answer this question. The knowledge base may not have been ingested yet, or this topic may not be covered.";
+        const noContextAnswer = NO_MATCH_ANSWER;
 
         await db.insert(kbMessagesTable).values({
           conversationId: id,
@@ -145,10 +150,42 @@ router.post(
 
         sendEvent({ type: "delta", text: noContextAnswer });
         sendEvent({
-          type: "done",
-          answer: noContextAnswer,
+          ...createNoMatchCompletionEvent(),
+          perfStats: {
+            retrieval: stats,
+            llmMs: 0,
+            totalMs: stats.timings.totalRetrievalMs,
+            model,
+          },
+        });
+        res.end();
+        return;
+      }
+
+      const supportingChunks = await assessAnswerability(
+        message,
+        chunks,
+        history,
+        model as SupportedModel
+      );
+
+      if (!supportingChunks) {
+        await db.insert(kbMessagesTable).values({
+          conversationId: id,
+          role: "assistant",
+          content: NO_MATCH_ANSWER,
           sources: [],
           passages: [],
+        });
+        await db
+          .update(kbConversationsTable)
+          .set({ updatedAt: new Date() })
+          .where(eq(kbConversationsTable.id, id));
+
+        sendEvent({ type: "retrieval_done", stats });
+        sendEvent({ type: "delta", text: NO_MATCH_ANSWER });
+        sendEvent({
+          ...createNoMatchCompletionEvent(),
           perfStats: {
             retrieval: stats,
             llmMs: 0,
@@ -164,15 +201,24 @@ router.post(
 
       let fullAnswer = "";
       const llmStart = performance.now();
+      const streamGuard = new AnswerStreamGuard((text) =>
+        sendEvent({ type: "delta", text })
+      );
 
-      for await (const delta of synthesizeAnswerStream(message, chunks, history, model as SupportedModel)) {
-        fullAnswer += delta;
-        sendEvent({ type: "delta", text: delta });
+      for await (const delta of synthesizeAnswerStream(
+        message,
+        supportingChunks,
+        history,
+        model as SupportedModel
+      )) {
+        streamGuard.push(delta);
       }
 
+      const guardedAnswer = streamGuard.finish();
+      fullAnswer = guardedAnswer.answer;
       const llmMs = Math.round(performance.now() - llmStart);
-      const sources = extractSources(chunks);
-      const passages = extractPassages(chunks);
+      const sources = guardedAnswer.noMatch ? [] : extractSources(supportingChunks);
+      const passages = guardedAnswer.noMatch ? [] : extractPassages(supportingChunks);
 
       await db.insert(kbMessagesTable).values({
         conversationId: id,
@@ -192,6 +238,7 @@ router.post(
         answer: fullAnswer,
         sources,
         passages,
+        ...(guardedAnswer.noMatch ? { status: "no match" } : {}),
         perfStats: {
           retrieval: stats,
           llmMs,

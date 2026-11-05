@@ -1,0 +1,133 @@
+import type { RetrievedChunk, QuerySource } from "./types.js";
+import type { Passage } from "./synthesizer.js";
+
+export const NO_MATCH_ANSWER =
+  "Sorry, I do not have enough information from the knowledge base.";
+
+export interface AnswerabilityDecision {
+  verdict: "answerable" | "no_answerable";
+  supportingPassages: number[];
+}
+
+export function parseAnswerabilityDecision(
+  responseText: string,
+  chunks: RetrievedChunk[]
+): RetrievedChunk[] | null {
+  const jsonText = responseText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
+
+  let decision: unknown;
+  try {
+    decision = JSON.parse(jsonText);
+  } catch {
+    throw new Error("Answerability classifier returned invalid JSON");
+  }
+
+  if (
+    !decision ||
+    typeof decision !== "object" ||
+    !("verdict" in decision) ||
+    !("supportingPassages" in decision)
+  ) {
+    throw new Error("Answerability classifier returned an invalid decision");
+  }
+
+  const candidate = decision as Partial<AnswerabilityDecision>;
+  if (
+    (candidate.verdict !== "answerable" && candidate.verdict !== "no_answerable") ||
+    !Array.isArray(candidate.supportingPassages) ||
+    !candidate.supportingPassages.every(Number.isInteger)
+  ) {
+    throw new Error("Answerability classifier returned an invalid decision");
+  }
+
+  if (candidate.verdict === "no_answerable" || candidate.supportingPassages.length === 0) {
+    return null;
+  }
+
+  const indexes = candidate.supportingPassages as number[];
+  if (
+    new Set(indexes).size !== indexes.length ||
+    indexes.some((index) => index < 1 || index > chunks.length)
+  ) {
+    throw new Error("Answerability classifier returned invalid passage references");
+  }
+
+  const supportedIndexes = new Set(indexes);
+  return chunks.filter((_chunk, index) => supportedIndexes.has(index + 1));
+}
+
+export function createNoMatchQueryResponse(retrievedChunks: number) {
+  return {
+    answer: NO_MATCH_ANSWER,
+    sources: [] as QuerySource[],
+    retrievedChunks,
+    status: "no match" as const,
+  };
+}
+
+export function createQueryResponse(
+  answer: string,
+  sources: QuerySource[],
+  retrievedChunks: number
+) {
+  return { answer, sources, retrievedChunks };
+}
+
+export function createNoMatchCompletionEvent() {
+  return {
+    type: "done" as const,
+    answer: NO_MATCH_ANSWER,
+    sources: [] as QuerySource[],
+    passages: [] as Passage[],
+    status: "no match" as const,
+  };
+}
+
+export class AnswerStreamGuard {
+  private answer = "";
+  private pendingPrefix = "";
+  private released = false;
+  private readonly onDelta: (text: string) => void;
+
+  constructor(onDelta: (text: string) => void) {
+    this.onDelta = onDelta;
+  }
+
+  push(text: string) {
+    this.answer += text;
+    if (this.released) {
+      this.onDelta(text);
+      return;
+    }
+
+    this.pendingPrefix += text;
+    const normalizedPrefix = this.pendingPrefix.trimStart();
+    const isFallbackPrefix =
+      NO_MATCH_ANSWER.startsWith(normalizedPrefix) ||
+      (normalizedPrefix.startsWith(NO_MATCH_ANSWER) &&
+        normalizedPrefix.slice(NO_MATCH_ANSWER.length).trim() === "");
+    if (!isFallbackPrefix) {
+      this.released = true;
+      this.onDelta(this.pendingPrefix);
+      this.pendingPrefix = "";
+    }
+  }
+
+  finish(): { answer: string; noMatch: boolean } {
+    const noMatch = this.answer.trim() === NO_MATCH_ANSWER;
+    if (!this.released) {
+      if (noMatch) {
+        this.onDelta(NO_MATCH_ANSWER);
+      } else {
+        this.onDelta(this.pendingPrefix);
+      }
+    }
+    return {
+      answer: noMatch ? NO_MATCH_ANSWER : this.answer,
+      noMatch,
+    };
+  }
+}

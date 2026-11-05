@@ -9,6 +9,8 @@ import { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats } from "./
 export { synthesizeAnswer, synthesizeAnswerStream, extractSources, extractPassages } from "./synthesizer.js";
 export type { Passage } from "./synthesizer.js";
 export type { ConversationTurn } from "./synthesizer.js";
+export { assessAnswerability } from "./answerability.js";
+export { NO_MATCH_ANSWER } from "./answerability-helpers.js";
 export type { RetrievedChunk, QuerySource, RetrievalResult, RetrievalStats };
 
 function mergeKeywordResults(resultSets: KeywordResult[][]): KeywordResult[] {
