@@ -5,7 +5,6 @@ import remarkGfm from "remark-gfm";
 import {
   Send,
   RotateCcw,
-  ExternalLink,
   BookOpen,
   Loader2,
   ChevronDown,
@@ -29,14 +28,6 @@ const MODELS: { id: Model; label: string; description: string }[] = [
   { id: "claude-sonnet-4-6", label: "Sonnet", description: "Accurate · Slower" },
   { id: "claude-haiku-4-5", label: "Haiku", description: "Fast · Lighter" },
 ];
-
-interface Source {
-  title?: string;
-  url: string;
-  excerpt?: string;
-  sectionHeading?: string | null;
-  score?: number;
-}
 
 interface RetrievalTimings {
   preprocessMs?: number;
@@ -81,32 +72,19 @@ interface GraphTrace {
   expandedChunkCount: number;
 }
 
-interface Passage {
-  url: string;
-  sectionHeading?: string | null;
-}
-
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
-  sources?: Source[];
-  passages?: Passage[];
   streaming?: boolean;
   retrievalDone?: boolean;
   perfStats?: PerfStats;
 }
 
-function injectCitations(text: string, passages: Passage[]): string {
-  return text.replace(/\[(\d+)\](?!\()/g, (match, numStr) => {
-    const n = parseInt(numStr, 10);
-    const passage = passages[n - 1];
-    if (!passage) return match;
-    // Use the real passage URL as href (passes react-markdown URL sanitisation).
-    // Encode "cite:N" as the link text — the custom `a` component detects this pattern
-    // and renders a superscript citation instead of a regular link.
-    return `[cite:${n}](${passage.url})`;
-  });
+function stripCitationMarkers(text: string): string {
+  return text
+    .replace(/\[(\d+)\]\([^)]*\)/g, "")
+    .replace(/\s*\[(\d+)\](?!\()/g, "");
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -389,55 +367,6 @@ function GraphPanel({ trace }: { trace: GraphTrace }) {
   );
 }
 
-function CitationCard({ source, index }: { source: Source; index: number }) {
-  const [expanded, setExpanded] = useState(false);
-  const hostname = (() => {
-    try {
-      return new URL(source.url).hostname.replace("www.", "");
-    } catch {
-      return source.url;
-    }
-  })();
-
-  return (
-    <div className="rounded-lg border border-border bg-card text-xs overflow-hidden">
-      <div className="flex items-start gap-2 p-2.5">
-        <span className="shrink-0 w-5 h-5 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-[10px]">
-          {index + 1}
-        </span>
-        <div className="min-w-0 flex-1">
-          <a
-            href={source.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group flex items-center gap-1 font-medium text-foreground hover:text-primary transition-colors"
-          >
-            <span className="truncate">
-              {source.sectionHeading || source.title || hostname}
-            </span>
-            <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-          </a>
-          <p className="text-muted-foreground truncate">{hostname}</p>
-        </div>
-        {source.excerpt && (
-          <button
-            onClick={() => setExpanded((e) => !e)}
-            className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
-            aria-label={expanded ? "Collapse excerpt" : "Expand excerpt"}
-          >
-            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-          </button>
-        )}
-      </div>
-      {expanded && source.excerpt && (
-        <div className="px-3 pb-2.5 border-t border-border pt-2 text-muted-foreground leading-relaxed">
-          {source.excerpt}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function MessageBubble({ message }: { message: Message }) {
   const isUser = message.role === "user";
   const isEmpty = !message.content && message.streaming;
@@ -469,49 +398,8 @@ function MessageBubble({ message }: { message: Message }) {
             <p className="whitespace-pre-wrap">{message.content}</p>
           ) : (
             <div className="prose prose-sm max-w-none dark:prose-invert prose-p:my-1.5 prose-headings:my-2 prose-li:my-0.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-pre:my-2 prose-blockquote:my-2">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  a: ({ href, children, ...props }) => {
-                    // Detect citation links by their text content ("cite:N")
-                    // The href is the real passage URL (passes react-markdown sanitisation)
-                    const childText = Array.isArray(children)
-                      ? children.join("")
-                      : typeof children === "string"
-                      ? children
-                      : "";
-                    const citeMatch = childText.match(/^cite:(\d+)$/);
-                    if (citeMatch) {
-                      const n = parseInt(citeMatch[1], 10);
-                      const passage = message.passages?.[n - 1];
-                      const url = href ?? passage?.url;
-                      if (url) {
-                        return (
-                          <sup>
-                            <a
-                              href={url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={passage?.sectionHeading ?? url}
-                              className="text-primary font-semibold no-underline hover:underline text-[10px] align-super"
-                            >
-                              [{n}]
-                            </a>
-                          </sup>
-                        );
-                      }
-                    }
-                    return (
-                      <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
-                        {children}
-                      </a>
-                    );
-                  },
-                }}
-              >
-                {message.passages?.length
-                  ? injectCitations(message.content, message.passages)
-                  : message.content}
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {stripCitationMarkers(message.content)}
               </ReactMarkdown>
             </div>
           )}
@@ -529,74 +417,6 @@ function MessageBubble({ message }: { message: Message }) {
           </div>
         )}
 
-        {!message.streaming && message.sources && message.sources.length > 0 && (() => {
-          // Deduplicate by page URL stripping only the fragment/hash (query params kept)
-          const seen = new Set<string>();
-          const uniqueSources = message.sources!.filter((s) => {
-            try {
-              const u = new URL(s.url);
-              const key = u.origin + u.pathname + u.search;
-              if (seen.has(key)) return false;
-              seen.add(key);
-              return true;
-            } catch {
-              if (seen.has(s.url)) return false;
-              seen.add(s.url);
-              return true;
-            }
-          });
-
-          const getLabel = (s: Source) => {
-            if (s.sectionHeading) return s.sectionHeading;
-            try {
-              const u = new URL(s.url);
-              const host = u.hostname.replace("www.", "");
-              const path = decodeURIComponent(u.pathname.replace(/\/$/, "")).replace(/[-_]/g, " ");
-              return path && path !== "/" ? `${host}${path}` : host;
-            } catch {
-              return s.url;
-            }
-          };
-
-          return (
-            <div className="w-full space-y-1.5">
-              <div className="px-3 py-2.5 rounded-xl border border-border bg-card text-xs space-y-1.5">
-                <p className="flex items-center gap-1 text-muted-foreground font-medium">
-                  <BookOpen className="w-3 h-3" />
-                  Sources
-                </p>
-                <ol className="space-y-1">
-                  {uniqueSources.map((s, i) => (
-                    <li key={i} className="flex items-start gap-1.5">
-                      <span className="shrink-0 text-muted-foreground tabular-nums">{i + 1}.</span>
-                      <a
-                        href={s.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="group flex items-center gap-1 text-primary hover:underline underline-offset-2 leading-snug"
-                      >
-                        <span className="line-clamp-1">{getLabel(s)}</span>
-                        <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity" />
-                      </a>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-
-              <div>
-                <p className="text-xs text-muted-foreground mb-1.5 flex items-center gap-1">
-                  <BookOpen className="w-3 h-3" />
-                  Excerpts
-                </p>
-                <div className="flex flex-col gap-1.5">
-                  {message.sources!.map((source, i) => (
-                    <CitationCard key={i} source={source} index={i} />
-                  ))}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
       </div>
     </div>
   );
@@ -724,8 +544,6 @@ export default function ChatPage() {
                     ? {
                         ...m,
                         streaming: false,
-                        sources: (evt.sources as Source[]) ?? [],
-                        passages: (evt.passages as Passage[]) ?? [],
                         perfStats: (evt.perfStats as PerfStats) ?? undefined,
                       }
                     : m
