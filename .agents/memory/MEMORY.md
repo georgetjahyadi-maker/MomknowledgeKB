@@ -1,0 +1,1 @@
+- [Production ingestion connections](production-ingestion.md) — a closed progress stream does not prove ingestion stopped; reconcile saved data before retrying.
