@@ -6,7 +6,9 @@ import {
   runIngestion,
   tryAcquireIngestionLock,
   releaseIngestionLock,
+  assertIngestionLockHealthy,
 } from "../ingestion/ingestion-service.js";
+import { acquireLockForRequest } from "../lib/database-errors.js";
 import { assertSafeUrl, SsrfError } from "../ingestion/ssrf-guard.js";
 import { adminAuth } from "../middleware/adminAuth.js";
 import { z } from "zod";
@@ -259,9 +261,8 @@ router.post("/kb/sources/:id/reingest", adminAuth, async (req, res) => {
 
     const urls = docs.map((d) => d.url);
 
-    const lockClient = await tryAcquireIngestionLock();
+    const lockClient = await acquireLockForRequest(tryAcquireIngestionLock, res, req.log);
     if (!lockClient) {
-      res.status(409).json({ error: "An ingestion job is already running" });
       return;
     }
 
@@ -277,6 +278,7 @@ router.post("/kb/sources/:id/reingest", adminAuth, async (req, res) => {
 
     try {
       await runIngestion(urls, (event) => {
+        assertIngestionLockHealthy(lockClient);
         sendEvent(event);
       }, source.id);
     } catch (err: unknown) {

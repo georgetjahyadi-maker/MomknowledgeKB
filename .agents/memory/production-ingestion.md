@@ -8,3 +8,9 @@ A production progress stream can close before its completion event while the ser
 **Why:** Large rescans and ingestion batches lost their client connections, but later checks found freshly saved scan results and ingested documents. Treating a disconnection as a stopped job could cause duplicate work.
 
 **How to apply:** Check saved pending lists and document/chunk counts before retrying. Use the existing ingestion API and honor its busy response rather than bypassing the lock or directly mutating production data. Do not report a full scan or batch as successful without verifying its saved outcome.
+
+Database connection error events must be handled both on idle pools and on checked-out clients that hold long-lived advisory locks. If the lock connection fails, do not continue assuming exclusive ingestion access.
+
+**Why:** A production investigation confirmed that unexpectedly terminated idle PostgreSQL connections caused unhandled error events and API-process crashes. The reason PostgreSQL terminated those connections was not established; do not label it pool exhaustion without evidence.
+
+**How to apply:** Preserve explicit pool/client error handling when changing ingestion or database setup. Test connection-failure paths separately from ordinary query errors, and never return a failed or possibly still-locked session to the connection pool.

@@ -3,8 +3,11 @@ import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { pool } from "@workspace/db";
+import { handlePoolErrors } from "./lib/database-errors.js";
 
 const app: Express = express();
+handlePoolErrors(pool, logger);
 
 app.use(
   pinoHttp({

@@ -4,9 +4,11 @@ import {
   ingestUploadedFiles,
   tryAcquireIngestionLock,
   releaseIngestionLock,
+  assertIngestionLockHealthy,
   type UploadedFile,
 } from "../ingestion/ingestion-service.js";
 import { adminAuth } from "../middleware/adminAuth.js";
+import { acquireLockForRequest } from "../lib/database-errors.js";
 
 const router: IRouter = Router();
 
@@ -75,9 +77,8 @@ router.post("/kb/uploads", adminAuth, (req: Request, res: Response, next: NextFu
     return;
   }
 
-  const lockClient = await tryAcquireIngestionLock();
+  const lockClient = await acquireLockForRequest(tryAcquireIngestionLock, res, req.log);
   if (!lockClient) {
-    res.status(409).json({ error: "An ingestion job is already running" });
     return;
   }
 
@@ -99,6 +100,7 @@ router.post("/kb/uploads", adminAuth, (req: Request, res: Response, next: NextFu
 
   try {
     await ingestUploadedFiles(uploadedFiles, (event) => {
+      assertIngestionLockHealthy(lockClient);
       sendEvent(event);
     });
   } catch (err: unknown) {

@@ -18,6 +18,7 @@ import { chunkText } from "./chunker.js";
 import { generateEmbedding } from "./embedder.js";
 import { extractEntities } from "./entity-extractor.js";
 import mammoth from "mammoth";
+import { logger } from "../lib/logger.js";
 
 export type IngestionEventType =
   | "start"
@@ -57,6 +58,8 @@ export interface RegraphEvent {
 }
 
 const INGESTION_ADVISORY_LOCK_KEY = BigInt(1_111_111_111);
+const lockConnectionErrors = new WeakMap<pg.PoolClient, Error>();
+const lockErrorListeners = new WeakMap<pg.PoolClient, (error: Error) => void>();
 
 export async function isIngestionRunning(): Promise<boolean> {
   const client = await pool.connect();
@@ -77,6 +80,12 @@ export async function isIngestionRunning(): Promise<boolean> {
 
 export async function tryAcquireIngestionLock(): Promise<pg.PoolClient | null> {
   const client = await pool.connect();
+  const onError = (error: Error) => {
+    lockConnectionErrors.set(client, error);
+    logger.error({ databaseError: error.message }, "Ingestion lock connection failed");
+  };
+  client.on("error", onError);
+  lockErrorListeners.set(client, onError);
   try {
     const res = await client.query(
       `SELECT pg_try_advisory_lock($1) AS acquired`,
@@ -84,21 +93,44 @@ export async function tryAcquireIngestionLock(): Promise<pg.PoolClient | null> {
     );
     const acquired = (res.rows[0] as { acquired: boolean }).acquired;
     if (!acquired) {
+      client.removeListener("error", onError);
+      lockErrorListeners.delete(client);
       client.release();
       return null;
     }
     return client;
   } catch (err) {
-    client.release();
+    client.removeListener("error", onError);
+    lockErrorListeners.delete(client);
+    client.release(true);
     throw err;
   }
 }
 
+export function assertIngestionLockHealthy(client: pg.PoolClient): void {
+  if (lockConnectionErrors.has(client)) {
+    throw new Error("Ingestion stopped because its database lock connection was lost");
+  }
+}
+
 export async function releaseIngestionLock(client: pg.PoolClient): Promise<void> {
+  let destroy = lockConnectionErrors.has(client);
   try {
-    await client.query(`SELECT pg_advisory_unlock($1)`, [INGESTION_ADVISORY_LOCK_KEY.toString()]);
+    if (!destroy) {
+      await client.query(`SELECT pg_advisory_unlock($1)`, [INGESTION_ADVISORY_LOCK_KEY.toString()]);
+    }
+  } catch (error) {
+    destroy = true;
+    logger.error(
+      { databaseError: error instanceof Error ? error.message : "Unknown connection failure" },
+      "Failed to release ingestion lock; destroying its database connection",
+    );
   } finally {
-    client.release();
+    const listener = lockErrorListeners.get(client);
+    if (listener) client.removeListener("error", listener);
+    lockErrorListeners.delete(client);
+    lockConnectionErrors.delete(client);
+    client.release(destroy);
   }
 }
 
@@ -615,6 +647,11 @@ export async function runIngestion(
       }
     }
 
+    // Run cross-document relationship pass for the whole batch once all docs are processed.
+    // Do not report success while graph work is still running or if it fails.
+    await runCrossDocumentRelationshipPass();
+
+    await updateSourceUrlLastScanned(urls);
     await db
       .update(kbIngestionRunsTable)
       .set({
@@ -625,16 +662,6 @@ export async function runIngestion(
         chunksCreated,
       })
       .where(eq(kbIngestionRunsTable.id, runId));
-
-    await updateSourceUrlLastScanned(urls);
-
-    // Run cross-document relationship pass for the whole batch once all docs are processed.
-    try {
-      await runCrossDocumentRelationshipPass();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[WARN] Cross-document relationship pass failed: ${msg}`);
-    }
 
     onEvent({ type: "complete", url: "", processedUrls: urls.length, totalUrls: urls.length });
   } catch (err) {

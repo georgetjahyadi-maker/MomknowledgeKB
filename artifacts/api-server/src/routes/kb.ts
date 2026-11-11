@@ -8,6 +8,7 @@ import {
   kbIngestionRunsTable,
 } from "@workspace/db";
 import { sql, max, desc, eq } from "drizzle-orm";
+import { isIngestionRunning } from "../ingestion/ingestion-service.js";
 
 const router: IRouter = Router();
 
@@ -39,14 +40,11 @@ router.get("/kb/status", async (req, res) => {
       .orderBy(desc(kbIngestionRunsTable.completedAt))
       .limit(1);
 
-    const [runningRun] = await db
-      .select({ id: kbIngestionRunsTable.id })
-      .from(kbIngestionRunsTable)
-      .where(eq(kbIngestionRunsTable.status, "running"))
-      .limit(1);
+    // Run records can survive a crashed process; the database lock is authoritative.
+    const running = await isIngestionRunning();
 
     let status: string;
-    if (runningRun) {
+    if (running) {
       status = "ingesting";
     } else if (docResult.count > 0) {
       status = "ready";

@@ -3,15 +3,16 @@ import {
   runRegraph,
   tryAcquireIngestionLock,
   releaseIngestionLock,
+  assertIngestionLockHealthy,
 } from "../ingestion/ingestion-service.js";
+import { acquireLockForRequest } from "../lib/database-errors.js";
 import { adminAuth } from "../middleware/adminAuth.js";
 
 const router: IRouter = Router();
 
 router.post("/kb/regraph", adminAuth, async (req, res) => {
-  const lockClient = await tryAcquireIngestionLock();
+  const lockClient = await acquireLockForRequest(tryAcquireIngestionLock, res, req.log);
   if (!lockClient) {
-    res.status(409).json({ error: "An ingestion or re-graph job is already running" });
     return;
   }
 
@@ -27,6 +28,7 @@ router.post("/kb/regraph", adminAuth, async (req, res) => {
 
   try {
     await runRegraph((event) => {
+      assertIngestionLockHealthy(lockClient);
       sendEvent(event);
     });
   } catch (err: unknown) {

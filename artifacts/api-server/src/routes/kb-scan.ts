@@ -58,11 +58,9 @@ router.post("/kb/scan-url", adminAuth, async (req, res) => {
       }
     );
 
+    // A completed scan must already be available to the pending-documents API.
+    await persistScanResults(parsed.data.url, resources);
     sendEvent({ type: "complete", resources });
-
-    persistScanResults(parsed.data.url, resources).catch((err) => {
-      console.warn("[WARN] Failed to persist scan results:", err instanceof Error ? err.message : String(err));
-    });
   } catch (err) {
     req.log.error({ err }, "Failed to scan URL");
     sendEvent({ type: "error", message: "Failed to scan URL" });

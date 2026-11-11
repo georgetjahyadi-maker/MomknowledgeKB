@@ -33,6 +33,7 @@ function api(path: string) {
 }
 
 const ADMIN_API_KEY = import.meta.env.VITE_ADMIN_API_KEY ?? "";
+const STREAM_INTERRUPTED = "Connection ended before completion was confirmed. The server may still be processing. Refresh status and pending documents before retrying.";
 
 function apiFetch(url: string, options?: RequestInit): Promise<Response> {
   return fetch(url, {
@@ -240,6 +241,7 @@ function SourceDetailPanel({
     let succeededCount = 0;
     let failedCount = 0;
     let totalCount = total;
+    let completed = false;
 
     try {
       const res = await apiFetch(api(`/kb/sources/${source.id}/reingest`), {
@@ -298,15 +300,22 @@ function SourceDetailPanel({
             });
             setReingestProgress((succeededCount + failedCount) / Math.max(totalCount, 1));
           } else if (evtType === "complete") {
+            completed = true;
             setReingestSummary({ total: totalCount, succeeded: succeededCount, failed: failedCount });
             setReingestProgress(1);
             onIngestComplete();
             loadData();
+          } else if (evtType === "error") {
+            throw new Error(String(evt.message ?? "Re-ingestion failed"));
           }
         }
       }
+      if (!completed) throw new Error(STREAM_INTERRUPTED);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
+      alert(err instanceof Error ? err.message : STREAM_INTERRUPTED);
+      onIngestComplete();
+      loadData();
     } finally {
       setReingesting(false);
       abortRef.current = null;
@@ -815,6 +824,7 @@ function IngestTab({
     setIngestSummary(null);
     setScanning(true);
     onClearPrefill();
+    let completed = false;
 
     try {
       const res = await apiFetch(api("/kb/scan-url"), {
@@ -850,6 +860,7 @@ function IngestTab({
             const resource = evt.resource as DiscoveredResource;
             setScanLiveResources((prev) => [...prev, resource]);
           } else if (evt.type === "complete") {
+            completed = true;
             const found = (evt.resources ?? []) as DiscoveredResource[];
             setResources(found);
             setScanLiveResources([]);
@@ -859,12 +870,13 @@ function IngestTab({
             });
             setSelected(newSelected);
           } else if (evt.type === "error") {
-            setScanError((evt.message as string) ?? "Scan failed");
+            throw new Error(String(evt.message ?? "Scan failed"));
           }
         }
       }
-    } catch {
-      setScanError("Scan failed. Check the URL and try again.");
+      if (!completed) throw new Error(STREAM_INTERRUPTED);
+    } catch (error) {
+      setScanError(error instanceof Error ? error.message : STREAM_INTERRUPTED);
     } finally {
       setScanning(false);
       setScanLiveResources([]);
@@ -882,6 +894,7 @@ function IngestTab({
 
     const ctrl = new AbortController();
     regraphAbortRef.current = ctrl;
+    let completed = false;
 
     try {
       const res = await apiFetch(api("/kb/regraph"), {
@@ -926,14 +939,19 @@ function IngestTab({
           setRegraphLines((prev) => [...prev.slice(-49), msg]);
 
           if (evtType === "complete") {
+            completed = true;
             setRegraphDone(true);
             onIngestComplete();
+          } else if (evtType === "failed" || evtType === "error") {
+            throw new Error(msg);
           }
         }
       }
+      if (!completed) throw new Error(STREAM_INTERRUPTED);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
-      setRegraphLines((prev) => [...prev, "Connection lost during re-graph."]);
+      setRegraphLines((prev) => [...prev, err instanceof Error ? err.message : STREAM_INTERRUPTED]);
+      onIngestComplete();
     } finally {
       setRegraphing(false);
       regraphAbortRef.current = null;
@@ -981,6 +999,8 @@ function IngestTab({
     abortRef.current = ctrl;
 
     let doneCount = 0;
+    let succeededCount = 0;
+    let completed = false;
 
     try {
       const res = await apiFetch(api("/kb/ingest"), {
@@ -1028,6 +1048,7 @@ function IngestTab({
             });
           } else if (evtType === "done") {
             doneCount++;
+            succeededCount++;
             setDocStatuses((prev) => {
               const next = new Map(prev);
               next.set(evtUrl, { phase: "done", chunkCount: evt.chunkCount as number });
@@ -1043,18 +1064,23 @@ function IngestTab({
             });
             setOverallProgress(doneCount / total);
           } else if (evtType === "complete") {
+            completed = true;
             setIngestSummary({
               total,
-              succeeded: doneCount,
+              succeeded: succeededCount,
             });
             setOverallProgress(1);
             onIngestComplete();
+          } else if (evtType === "error") {
+            throw new Error(String(evt.message ?? "Ingestion failed"));
           }
         }
       }
+      if (!completed) throw new Error(STREAM_INTERRUPTED);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
-      setScanError("Ingest connection lost. Some documents may have been processed.");
+      setScanError(err instanceof Error ? err.message : STREAM_INTERRUPTED);
+      onIngestComplete();
     } finally {
       setIngesting(false);
       abortRef.current = null;
@@ -1483,6 +1509,7 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
 
     let succeeded = 0;
     let failed = 0;
+    let completed = false;
 
     try {
       const res = await apiFetch(api("/kb/uploads"), {
@@ -1518,10 +1545,12 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
           const evtUrl = evt.url as string | undefined;
 
           if (evtType === "complete") {
+            completed = true;
             setSummary({ total: files.length, succeeded, failed });
             onIngestComplete();
             continue;
           }
+          if (evtType === "error") throw new Error(String(evt.message ?? "Upload failed"));
 
           if (!evtUrl) continue;
 
@@ -1558,9 +1587,11 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
           }
         }
       }
+      if (!completed) throw new Error(STREAM_INTERRUPTED);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Upload failed");
+      onIngestComplete();
     } finally {
       setUploading(false);
       abortRef.current = null;
