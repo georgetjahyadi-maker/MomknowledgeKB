@@ -28,6 +28,7 @@
     "pg": "^8.20.0",
     "pino": "^9",
     "pino-http": "^10",
+    "playwright-core": "^1.65.0",
     "zod": "catalog:"
   },
   "devDependencies": {

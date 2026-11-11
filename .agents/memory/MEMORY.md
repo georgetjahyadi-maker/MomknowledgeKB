@@ -1,1 +1,2 @@
 - [Production ingestion connections](production-ingestion.md) — a closed progress stream does not prove ingestion stopped; reconcile saved data before retrying.
+- [Website ingestion requirements](website-ingestion.md) — production website ingestion must execute JavaScript rather than rely on static HTML.

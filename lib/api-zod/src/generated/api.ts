@@ -20,6 +20,10 @@ export const HealthCheckResponse = zod.object({
  * @summary Knowledge base status
  */
 export const GetKbStatusResponse = zod.object({
+  websiteCrawler: zod
+    .enum(["html", "javascript"])
+    .optional()
+    .describe("Website extraction mode configured on the running API server."),
   documentCount: zod.number(),
   chunkCount: zod.number(),
   graphNodeCount: zod.number(),

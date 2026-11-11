@@ -18,4 +18,5 @@ export * from "./kbQueryRequest";
 export * from "./kbQueryResponse";
 export * from "./kbStatus";
 export * from "./kbStatusStatus";
+export * from "./kbStatusWebsiteCrawler";
 export * from "./querySource";

@@ -9,6 +9,17 @@ export interface HealthStatus {
   status: string;
 }
 
+/**
+ * Website extraction mode configured on the running API server.
+ */
+export type KbStatusWebsiteCrawler =
+  (typeof KbStatusWebsiteCrawler)[keyof typeof KbStatusWebsiteCrawler];
+
+export const KbStatusWebsiteCrawler = {
+  html: "html",
+  javascript: "javascript",
+} as const;
+
 export type KbStatusStatus =
   (typeof KbStatusStatus)[keyof typeof KbStatusStatus];
 
@@ -19,6 +30,8 @@ export const KbStatusStatus = {
 } as const;
 
 export interface KbStatus {
+  /** Website extraction mode configured on the running API server. */
+  websiteCrawler?: KbStatusWebsiteCrawler;
   documentCount: number;
   chunkCount: number;
   graphNodeCount: number;

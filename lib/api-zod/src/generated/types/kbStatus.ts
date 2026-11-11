@@ -6,8 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { KbStatusStatus } from "./kbStatusStatus";
+import type { KbStatusWebsiteCrawler } from "./kbStatusWebsiteCrawler";
 
 export interface KbStatus {
+  /** Website extraction mode configured on the running API server. */
+  websiteCrawler?: KbStatusWebsiteCrawler;
   documentCount: number;
   chunkCount: number;
   graphNodeCount: number;

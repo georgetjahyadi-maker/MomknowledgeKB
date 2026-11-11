@@ -59,6 +59,7 @@ router.get("/kb/status", async (req, res) => {
       graphEdgeCount: edgeResult.count,
       lastIngestedAt: lastRun?.completedAt ?? null,
       status,
+      websiteCrawler: "javascript",
     });
   } catch (err) {
     req.log.error({ err }, "Failed to get KB status");

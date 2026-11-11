@@ -1,6 +1,7 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { assertSafeUrl } from "./ssrf-guard.js";
+import { renderWebsiteHtml } from "./browser-renderer.js";
 
 const CRAWL_DELAY_MS = 500;
 
@@ -207,17 +208,10 @@ export async function scanUrl(
         continue;
       }
 
-      const response = await safeGet(url);
-      if (!response) continue;
-
-      const contentType = response.headers["content-type"] ?? "";
-      if (!contentType.includes("text/html")) continue;
-
-      const $ = cheerio.load(response.data as string);
+      const html = await renderWebsiteHtml(url);
+      const $ = cheerio.load(html);
       const title = $("h1").first().text().trim() || $("title").text().trim() || url;
-      const contentLength = response.headers["content-length"]
-        ? parseInt(String(response.headers["content-length"]), 10) || undefined
-        : undefined;
+      const contentLength = Buffer.byteLength(html);
 
       const resource: DiscoveredResource = {
         url,
@@ -257,21 +251,14 @@ export async function crawlPage(url: string, allowedHostname: string, basePath?:
   linkedPdfs: string[];
 } | null> {
   try {
-    const response = await safeGet(url);
-    if (!response) return null;
-
-    const contentType = response.headers["content-type"] ?? "";
-    if (!contentType.includes("text/html")) return null;
-
-    const $ = cheerio.load(response.data as string);
+    const html = await renderWebsiteHtml(url);
+    const $ = cheerio.load(html);
     const title = $("h1").first().text().trim() || $("title").text().trim() || url;
     const content = extractTextContent($);
     const { pages, files } = extractLinks($, url, allowedHostname, basePath);
     const pdfs = files.filter(isPdfUrl);
-    const lastModified = response.headers["last-modified"];
-
     return {
-      page: { url, title, content, pdfLinks: pdfs, lastModified },
+      page: { url, title, content, pdfLinks: pdfs },
       linkedPages: pages,
       linkedPdfs: pdfs,
     };
