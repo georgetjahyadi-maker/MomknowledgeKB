@@ -9,6 +9,47 @@ export interface AnswerabilityDecision {
   supportingPassages: number[];
 }
 
+export class AnswerabilityResponseError extends Error {
+  override name = "AnswerabilityResponseError";
+}
+
+interface ClassifierResponse {
+  content: { type: string; text?: string }[];
+  stop_reason: string | null;
+}
+
+// Only malformed model output is retried. Transport/provider errors propagate.
+export async function assessAnswerabilityWithRetry(
+  chunks: RetrievedChunk[],
+  request: (attempt: number) => Promise<ClassifierResponse>,
+  onRetry?: (error: AnswerabilityResponseError) => void,
+): Promise<RetrievedChunk[] | null> {
+  if (chunks.length === 0) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await request(attempt);
+    try {
+      if (response.stop_reason !== "end_turn") {
+        throw new AnswerabilityResponseError(
+          `Answerability classifier did not complete: ${response.stop_reason ?? "unknown"}`,
+        );
+      }
+      const text = response.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text ?? "")
+        .join("\n");
+      return parseAnswerabilityDecision(text, chunks);
+    } catch (error) {
+      if (!(error instanceof AnswerabilityResponseError) || attempt === 1) {
+        throw error;
+      }
+      onRetry?.(error);
+    }
+  }
+
+  throw new AnswerabilityResponseError("Answerability classifier attempts exhausted");
+}
+
 export function parseAnswerabilityDecision(
   responseText: string,
   chunks: RetrievedChunk[]
@@ -22,7 +63,7 @@ export function parseAnswerabilityDecision(
   try {
     decision = JSON.parse(jsonText);
   } catch {
-    throw new Error("Answerability classifier returned invalid JSON");
+    throw new AnswerabilityResponseError("Answerability classifier returned invalid JSON");
   }
 
   if (
@@ -31,7 +72,7 @@ export function parseAnswerabilityDecision(
     !("verdict" in decision) ||
     !("supportingPassages" in decision)
   ) {
-    throw new Error("Answerability classifier returned an invalid decision");
+    throw new AnswerabilityResponseError("Answerability classifier returned an invalid decision");
   }
 
   const candidate = decision as Partial<AnswerabilityDecision>;
@@ -40,11 +81,14 @@ export function parseAnswerabilityDecision(
     !Array.isArray(candidate.supportingPassages) ||
     !candidate.supportingPassages.every(Number.isInteger)
   ) {
-    throw new Error("Answerability classifier returned an invalid decision");
+    throw new AnswerabilityResponseError("Answerability classifier returned an invalid decision");
   }
 
-  if (candidate.verdict === "no_answerable" || candidate.supportingPassages.length === 0) {
-    return null;
+  if (
+    (candidate.verdict === "answerable" && candidate.supportingPassages.length === 0) ||
+    (candidate.verdict === "no_answerable" && candidate.supportingPassages.length !== 0)
+  ) {
+    throw new AnswerabilityResponseError("Answerability classifier returned contradictory evidence");
   }
 
   const indexes = candidate.supportingPassages as number[];
@@ -52,8 +96,10 @@ export function parseAnswerabilityDecision(
     new Set(indexes).size !== indexes.length ||
     indexes.some((index) => index < 1 || index > chunks.length)
   ) {
-    throw new Error("Answerability classifier returned invalid passage references");
+    throw new AnswerabilityResponseError("Answerability classifier returned invalid passage references");
   }
+
+  if (candidate.verdict === "no_answerable") return null;
 
   const supportedIndexes = new Set(indexes);
   return chunks.filter((_chunk, index) => supportedIndexes.has(index + 1));

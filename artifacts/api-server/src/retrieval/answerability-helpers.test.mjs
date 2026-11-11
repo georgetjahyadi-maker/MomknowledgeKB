@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AnswerStreamGuard,
+  AnswerabilityResponseError,
+  assessAnswerabilityWithRetry,
   NO_MATCH_ANSWER,
   createNoMatchCompletionEvent,
   createNoMatchQueryResponse,
@@ -91,4 +93,94 @@ test("matching streamed answers retain their original text", () => {
     noMatch: false,
   });
   assert.deepEqual(deltas, ["The supported answer", " is unchanged."]);
+});
+
+const decisionResponse = (text, stop_reason = "end_turn") => ({
+  stop_reason,
+  content: [{ type: "text", text }],
+});
+const supported = '{"verdict":"answerable","supportingPassages":[2]}';
+const unsupported = '{"verdict":"no_answerable","supportingPassages":[]}';
+
+test("valid classifier output is accepted without retry", async () => {
+  let calls = 0;
+  assert.deepEqual(await assessAnswerabilityWithRetry(chunks, async () => {
+    calls++;
+    return decisionResponse(supported);
+  }), [chunks[1]]);
+  assert.equal(calls, 1);
+});
+
+test("malformed JSON is retried once and supporting evidence is preserved", async () => {
+  const attempts = [];
+  const retries = [];
+  const result = await assessAnswerabilityWithRetry(chunks, async (attempt) => {
+    attempts.push(attempt);
+    return decisionResponse(attempt === 0 ? '{"verdict":' : supported);
+  }, (error) => retries.push(error.message));
+  assert.deepEqual(result, [chunks[1]]);
+  assert.deepEqual(attempts, [0, 1]);
+  assert.equal(retries.length, 1);
+});
+
+test("a valid no-match verdict retains the no-match behavior", async () => {
+  assert.equal(await assessAnswerabilityWithRetry(chunks, async () =>
+    decisionResponse(unsupported)), null);
+});
+
+test("empty retrieval never calls the classifier", async () => {
+  assert.equal(await assessAnswerabilityWithRetry([], async () => {
+    throw new Error("must not call");
+  }), null);
+});
+
+test("all text blocks are read, not just the first content block", async () => {
+  assert.deepEqual(await assessAnswerabilityWithRetry(chunks, async () => ({
+    stop_reason: "end_turn",
+    content: [
+      { type: "thinking" },
+      { type: "text", text: '{"verdict":"answerable",' },
+      { type: "text", text: '"supportingPassages":[2]}' },
+    ],
+  })), [chunks[1]]);
+});
+
+for (const [label, response] of [
+  ["fenced JSON", decisionResponse(`\`\`\`json\n${supported}\n\`\`\``)],
+]) {
+  test(`${label} is parsed without weakening the schema`, async () => {
+    assert.deepEqual(await assessAnswerabilityWithRetry(chunks, async () => response), [chunks[1]]);
+  });
+}
+
+for (const [label, response] of [
+  ["invalid JSON", decisionResponse("not JSON")],
+  ["missing text", { stop_reason: "end_turn", content: [{ type: "thinking" }] }],
+  ["truncation despite valid-looking JSON", decisionResponse(supported, "max_tokens")],
+  ["wrong schema", decisionResponse('{"answerable":true}')],
+  ["invalid verdict", decisionResponse('{"verdict":"maybe","supportingPassages":[]}')],
+  ["out-of-range reference", decisionResponse('{"verdict":"answerable","supportingPassages":[3]}')],
+  ["duplicate references", decisionResponse('{"verdict":"answerable","supportingPassages":[2,2]}')],
+  ["non-integer reference", decisionResponse('{"verdict":"answerable","supportingPassages":[1.5]}')],
+  ["empty positive evidence", decisionResponse('{"verdict":"answerable","supportingPassages":[]}')],
+  ["contradictory negative evidence", decisionResponse('{"verdict":"no_answerable","supportingPassages":[1]}')],
+]) {
+  test(`${label} fails explicitly after exactly two attempts`, async () => {
+    let calls = 0;
+    await assert.rejects(assessAnswerabilityWithRetry(chunks, async () => {
+      calls++;
+      return response;
+    }), AnswerabilityResponseError);
+    assert.equal(calls, 2);
+  });
+}
+
+test("provider errors propagate without classifier retries or false no-match", async () => {
+  let calls = 0;
+  const providerError = new Error("upstream unavailable");
+  await assert.rejects(assessAnswerabilityWithRetry(chunks, async () => {
+    calls++;
+    throw providerError;
+  }), (error) => error === providerError);
+  assert.equal(calls, 1);
 });

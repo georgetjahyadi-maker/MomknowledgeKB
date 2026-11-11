@@ -1,7 +1,8 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 import type { RetrievedChunk } from "./types.js";
 import type { ConversationTurn } from "./synthesizer.js";
-import { parseAnswerabilityDecision } from "./answerability-helpers.js";
+import { assessAnswerabilityWithRetry } from "./answerability-helpers.js";
+import { logger } from "../lib/logger.js";
 
 const ANSWERABILITY_SYSTEM_PROMPT = `You decide whether the user's question can be answered directly and sufficiently using only the supplied knowledge-base passages.
 
@@ -30,19 +31,32 @@ export async function assessAnswerability(
     sectionHeading: chunk.sectionHeading,
     text: chunk.content,
   }));
-  const response = await anthropic.messages.create({
-    model,
-    max_tokens: 300,
-    system: ANSWERABILITY_SYSTEM_PROMPT,
-    messages: [
-      {
-        role: "user",
-        content: JSON.stringify({ question, conversationHistory: history, passages }),
-      },
-    ],
-  });
-
-  const responseText =
-    response.content[0]?.type === "text" ? response.content[0].text : "";
-  return parseAnswerabilityDecision(responseText, chunks);
+  return assessAnswerabilityWithRetry(
+    chunks,
+    async (attempt) => {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return anthropic.messages.create(
+        {
+          model,
+          max_tokens: 8192,
+          system: ANSWERABILITY_SYSTEM_PROMPT + (attempt > 0
+            ? '\nYour previous response could not be validated. Reassess the supplied evidence and return exactly one complete JSON object, without commentary. For "no_answerable", supportingPassages must be empty; for "answerable", it must contain valid passage numbers.'
+            : ""),
+          messages: [
+            {
+              role: "user",
+              content: JSON.stringify({ question, conversationHistory: history, passages }),
+            },
+          ],
+        },
+        { timeout: 30_000, maxRetries: 0 },
+      );
+    },
+    (error) => logger.warn(
+      { reason: error.message, model, attempt: 1, maxAttempts: 2 },
+      "Retrying malformed answerability response",
+    ),
+  );
 }
