@@ -178,7 +178,7 @@ export async function synthesizeAnswer(
   if (!answer.trim()) {
     throw new Error("Answer model returned an empty answer");
   }
-  if (answer.trim() === NO_MATCH_ANSWER) {
+  if (answer.trimStart().startsWith(NO_MATCH_ANSWER)) {
     return normalizeAnswerResult({
       answer: NO_MATCH_ANSWER,
       status: "no match",
@@ -214,9 +214,9 @@ export async function* synthesizeAnswerStream(
     throw new Error("Answer model returned an empty answer");
   }
 
-  const status = answer.trim() === NO_MATCH_ANSWER ? "no match" : "match";
+  const status = answer.trimStart().startsWith(NO_MATCH_ANSWER) ? "no match" : "match";
   return normalizeAnswerResult({
-    answer,
+    answer: status === "no match" ? NO_MATCH_ANSWER : answer,
     status,
     sources: status === "no match" ? [] : extractSources(chunks),
     passages: status === "no match" ? [] : extractPassages(chunks),

@@ -11,7 +11,6 @@ import { eq, asc, desc } from "drizzle-orm";
 import {
   retrieve,
   synthesizeAnswerStream,
-  assessAnswerability,
   extractSources,
   extractPassages,
   type ConversationTurn,
@@ -162,40 +161,9 @@ router.post(
         return;
       }
 
-      const supportingChunks = await assessAnswerability(
-        message,
-        chunks,
-        history,
-        model as SupportedModel
-      );
-
-      if (!supportingChunks) {
-        await db.insert(kbMessagesTable).values({
-          conversationId: id,
-          role: "assistant",
-          content: NO_MATCH_ANSWER,
-          sources: [],
-          passages: [],
-        });
-        await db
-          .update(kbConversationsTable)
-          .set({ updatedAt: new Date() })
-          .where(eq(kbConversationsTable.id, id));
-
-        sendEvent({ type: "retrieval_done", stats });
-        sendEvent({ type: "delta", text: NO_MATCH_ANSWER });
-        sendEvent({
-          ...createNoMatchCompletionEvent(),
-          perfStats: {
-            retrieval: stats,
-            llmMs: 0,
-            totalMs: stats.timings.totalRetrievalMs,
-            model,
-          },
-        });
-        res.end();
-        return;
-      }
+      // Live chat generates plain text directly from retrieved KB passages.
+      // The synthesizer enforces grounding/no-match without a JSON classifier gate.
+      const supportingChunks = chunks;
 
       sendEvent({ type: "retrieval_done", stats });
 

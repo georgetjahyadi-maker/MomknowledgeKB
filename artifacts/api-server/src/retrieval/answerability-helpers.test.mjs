@@ -184,3 +184,36 @@ test("provider errors propagate without classifier retries or false no-match", a
   }), (error) => error === providerError);
   assert.equal(calls, 1);
 });
+
+test("structured tool input is consumed directly without parsing model text as JSON", async () => {
+  assert.deepEqual(await assessAnswerabilityWithRetry(chunks, async () => ({
+    stop_reason: "tool_use",
+    content: [
+      { type: "text", text: "This is not JSON and does not need to be." },
+      { type: "tool_use", name: "submit_answerability",
+        input: { verdict: "answerable", supportingPassages: [2] } },
+    ],
+  })), [chunks[1]]);
+});
+
+test("structured no-match input retains the evidence check", async () => {
+  assert.equal(await assessAnswerabilityWithRetry(chunks, async () => ({
+    stop_reason: "tool_use",
+    content: [{ type: "tool_use", name: "submit_answerability",
+      input: { verdict: "no_answerable", supportingPassages: [] } }],
+  })), null);
+});
+
+for (const [label, input, name, stop] of [
+  ["bad references", { verdict: "answerable", supportingPassages: [99] }, "submit_answerability", "tool_use"],
+  ["wrong tool", { verdict: "answerable", supportingPassages: [2] }, "other", "tool_use"],
+  ["truncated tool", { verdict: "answerable", supportingPassages: [2] }, "submit_answerability", "max_tokens"],
+  ["missing tool", null, null, "tool_use"],
+]) {
+  test(`structured ${label} is rejected, never treated as evidence`, async () => {
+    await assert.rejects(assessAnswerabilityWithRetry(chunks, async () => ({
+      stop_reason: stop,
+      content: name ? [{ type: "tool_use", name, input }] : [],
+    })), AnswerabilityResponseError);
+  });
+}

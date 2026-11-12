@@ -14,7 +14,7 @@ export class AnswerabilityResponseError extends Error {
 }
 
 interface ClassifierResponse {
-  content: { type: string; text?: string }[];
+  content: { type: string; text?: string; name?: string; input?: unknown }[];
   stop_reason: string | null;
 }
 
@@ -29,6 +29,17 @@ export async function assessAnswerabilityWithRetry(
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await request(attempt);
     try {
+      const tools = response.content.filter((block) => block.type === "tool_use");
+      if (tools.length > 0 || response.stop_reason === "tool_use") {
+        if (
+          response.stop_reason !== "tool_use" ||
+          tools.length !== 1 ||
+          tools[0].name !== "submit_answerability"
+        ) {
+          throw new AnswerabilityResponseError("Answerability classifier returned an invalid tool response");
+        }
+        return validateAnswerabilityDecision(tools[0].input, chunks);
+      }
       if (response.stop_reason !== "end_turn") {
         throw new AnswerabilityResponseError(
           `Answerability classifier did not complete: ${response.stop_reason ?? "unknown"}`,
@@ -66,6 +77,13 @@ export function parseAnswerabilityDecision(
     throw new AnswerabilityResponseError("Answerability classifier returned invalid JSON");
   }
 
+  return validateAnswerabilityDecision(decision, chunks);
+}
+
+function validateAnswerabilityDecision(
+  decision: unknown,
+  chunks: RetrievedChunk[],
+): RetrievedChunk[] | null {
   if (
     !decision ||
     typeof decision !== "object" ||
@@ -153,8 +171,7 @@ export class AnswerStreamGuard {
     const normalizedPrefix = this.pendingPrefix.trimStart();
     const isFallbackPrefix =
       NO_MATCH_ANSWER.startsWith(normalizedPrefix) ||
-      (normalizedPrefix.startsWith(NO_MATCH_ANSWER) &&
-        normalizedPrefix.slice(NO_MATCH_ANSWER.length).trim() === "");
+      normalizedPrefix.startsWith(NO_MATCH_ANSWER);
     if (!isFallbackPrefix) {
       this.released = true;
       this.onDelta(this.pendingPrefix);
@@ -163,7 +180,7 @@ export class AnswerStreamGuard {
   }
 
   finish(): { answer: string; noMatch: boolean } {
-    const noMatch = this.answer.trim() === NO_MATCH_ANSWER;
+    const noMatch = this.answer.trimStart().startsWith(NO_MATCH_ANSWER);
     if (!this.released) {
       if (noMatch) {
         this.onDelta(NO_MATCH_ANSWER);

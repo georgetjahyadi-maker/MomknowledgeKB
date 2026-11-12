@@ -15,7 +15,7 @@ Rules:
 - A passage is supporting only if its actual text directly supports the answer to the question.
 - If evidence is missing, ambiguous, unrelated, or incomplete, return verdict "no_answerable" and an empty supportingPassages list.
 - If all parts are directly and sufficiently supported, return verdict "answerable" and list the 1-based passage numbers that support the answer.
-- Return only valid JSON in this exact shape: {"verdict":"answerable"|"no_answerable","supportingPassages":[1,2]}. Do not include markdown or other text.`;
+- Submit the decision using the submit_answerability tool. Do not write the decision as text.`;
 
 export async function assessAnswerability(
   question: string,
@@ -41,8 +41,22 @@ export async function assessAnswerability(
         {
           model,
           max_tokens: 8192,
+          tools: [{
+            name: "submit_answerability",
+            description: "Report whether the supplied KB evidence directly supports the whole question.",
+            input_schema: {
+              type: "object",
+              properties: {
+                verdict: { type: "string", enum: ["answerable", "no_answerable"] },
+                supportingPassages: { type: "array", items: { type: "integer", minimum: 1 } },
+              },
+              required: ["verdict", "supportingPassages"],
+              additionalProperties: false,
+            },
+          }],
+          tool_choice: { type: "tool", name: "submit_answerability" },
           system: ANSWERABILITY_SYSTEM_PROMPT + (attempt > 0
-            ? '\nYour previous response could not be validated. Reassess the supplied evidence and return exactly one complete JSON object, without commentary. For "no_answerable", supportingPassages must be empty; for "answerable", it must contain valid passage numbers.'
+            ? '\nYour previous decision could not be validated. Reassess the evidence and call submit_answerability once. For "no_answerable", supportingPassages must be empty; for "answerable", it must contain valid passage numbers.'
             : ""),
           messages: [
             {
