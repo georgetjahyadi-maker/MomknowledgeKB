@@ -1,7 +1,8 @@
-import { RetrievedChunk } from "./types.js";
-import { KeywordResult } from "./keyword-retrieval.js";
-import { VectorResult } from "./vector-retrieval.js";
-import { GraphExpandedChunk } from "./graph-expansion.js";
+import type { RetrievedChunk } from "./types.js";
+import type { KeywordResult } from "./keyword-retrieval.js";
+import type { VectorResult } from "./vector-retrieval.js";
+import type { GraphExpandedChunk } from "./graph-expansion.js";
+import { nearDuplicate, relevance } from "./relevance.js";
 
 const RRF_K = 60;
 
@@ -13,7 +14,8 @@ export function rerank(
   keywordResults: KeywordResult[],
   vectorResults: VectorResult[],
   graphResults: GraphExpandedChunk[],
-  topN = 10
+  topN = 10,
+  query = "",
 ): RetrievedChunk[] {
   const scoreMap = new Map<number, {
     id: number;
@@ -66,7 +68,7 @@ export function rerank(
   }
 
   for (const r of graphResults) {
-    const graphBonus = rrfScore(1) * r.graphWeight;
+    const graphBonus = rrfScore(1) * Math.min(0.25, Math.max(0, r.graphWeight));
     const existing = scoreMap.get(r.id);
     if (existing) {
       existing.graphBonus = graphBonus;
@@ -96,10 +98,17 @@ export function rerank(
       bm25Rank: entry.bm25Rank,
       vectorRank: entry.vectorRank,
       isGraphExpanded: entry.isGraphExpanded,
-      finalScore: entry.rrfKeyword + entry.rrfVector + entry.graphBonus,
+      finalScore: entry.rrfKeyword + entry.rrfVector + entry.graphBonus +
+        rrfScore(1) * relevance(query, entry),
     }))
-    .sort((a, b) => b.finalScore - a.finalScore)
-    .slice(0, topN);
+    .sort((a, b) => b.finalScore - a.finalScore || a.id - b.id);
 
-  return ranked;
+  const selected: RetrievedChunk[] = [];
+  for (const chunk of ranked) {
+    if (selected.length >= topN) break;
+    if (!selected.some(other => nearDuplicate(other.content, chunk.content))) {
+      selected.push(chunk);
+    }
+  }
+  return selected;
 }

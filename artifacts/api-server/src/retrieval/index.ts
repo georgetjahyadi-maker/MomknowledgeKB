@@ -102,7 +102,7 @@ export async function retrieve(
   const graphMs = Math.round(performance.now() - graphStart);
 
   const rerankStart = performance.now();
-  const chunks = rerank(keywordResults, vectorResults, graphResults, finalTopN);
+  const chunks = rerank(keywordResults, vectorResults, graphResults, finalTopN, query);
   const rerankMs = Math.round(performance.now() - rerankStart);
 
   const totalRetrievalMs = Math.round(performance.now() - totalStart);

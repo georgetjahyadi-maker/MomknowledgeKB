@@ -1,6 +1,7 @@
 import { db } from "@workspace/db";
 import { kbChunksTable } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { queryTerms } from "./relevance.js";
 
 export interface KeywordResult {
   id: number;
@@ -77,7 +78,7 @@ async function runBm25(
 export async function keywordSearch(query: string, topK = 20): Promise<KeywordResult[]> {
   if (!query.trim()) return [];
 
-  const sanitized = query.replace(/[^a-zA-Z0-9 '-]/g, " ").trim();
+  const sanitized = queryTerms(query).join(" ");
   if (!sanitized) return [];
 
   // Phase 1: strict AND query (plainto_tsquery) — fast, precise
