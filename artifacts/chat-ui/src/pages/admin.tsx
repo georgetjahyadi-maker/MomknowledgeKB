@@ -139,11 +139,6 @@ function StatsBar({ status, onRefresh }: { status: KbStatus | null; onRefresh: (
       <StatPill label="Chunks" value={status.chunkCount} />
       <StatPill label="Graph Nodes" value={status.graphNodeCount} />
       <StatPill label="Graph Edges" value={status.graphEdgeCount} />
-      <span className="text-muted-foreground">
-        Website crawler: <strong className="text-foreground">
-          {status.websiteCrawler === "javascript" ? "JavaScript enabled" : "HTML only"}
-        </strong>
-      </span>
       <div className="text-muted-foreground ml-auto flex items-center gap-2">
         <span>Last Ingested: {formatDate(status.lastIngestedAt)}</span>
         <button
