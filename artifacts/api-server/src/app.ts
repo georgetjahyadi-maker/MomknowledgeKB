@@ -5,6 +5,7 @@ import router from "./routes";
 import { logger } from "./lib/logger";
 import { pool } from "@workspace/db";
 import { handlePoolErrors } from "./lib/database-errors.js";
+import { requestBodyErrorHandler } from "./lib/request-body-errors.js";
 
 const app: Express = express();
 handlePoolErrors(pool, logger);
@@ -31,6 +32,7 @@ app.use(
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(requestBodyErrorHandler);
 
 app.use("/api", router);
 

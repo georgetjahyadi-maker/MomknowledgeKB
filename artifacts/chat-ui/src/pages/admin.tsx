@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "wouter";
+import { readApiError, runIngestionBatches, STREAM_INTERRUPTED } from "../lib/ingestion-requests";
 import {
   ArrowLeft,
   Plus,
@@ -33,7 +34,6 @@ function api(path: string) {
 }
 
 const ADMIN_API_KEY = import.meta.env.VITE_ADMIN_API_KEY ?? "";
-const STREAM_INTERRUPTED = "Connection ended before completion was confirmed. The server may still be processing. Refresh status and pending documents before retrying.";
 
 function apiFetch(url: string, options?: RequestInit): Promise<Response> {
   return fetch(url, {
@@ -251,8 +251,7 @@ function SourceDetailPanel({
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        alert(data.error ?? "Re-ingest failed");
+        alert(await readApiError(res, "Re-ingest failed"));
         setReingesting(false);
         return;
       }
@@ -838,7 +837,7 @@ function IngestTab({
 
       if (!res.ok || !res.body) {
         let errMsg = "Scan failed";
-        try { const d = await res.json(); errMsg = d.error ?? errMsg; } catch {}
+        errMsg = await readApiError(res, errMsg);
         setScanError(errMsg);
         return;
       }
@@ -908,8 +907,7 @@ function IngestTab({
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        setRegraphLines([`Error: ${data.error ?? "Re-graph failed"}`]);
+        setRegraphLines([`Error: ${await readApiError(res, "Re-graph failed")}`]);
         setRegraphing(false);
         return;
       }
@@ -988,7 +986,8 @@ function IngestTab({
   }
 
   async function handleIngest() {
-    if (selected.size === 0) return;
+    if (selected.size === 0 || ingesting) return;
+    setScanError(null);
     setIngesting(true);
     setIngestSummary(null);
     setOverallProgress(0);
@@ -1005,45 +1004,21 @@ function IngestTab({
 
     let doneCount = 0;
     let succeededCount = 0;
-    let completed = false;
 
     try {
-      const res = await apiFetch(api("/kb/ingest"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ urls: toIngest, ...(activeSourceId != null ? { sourceId: activeSourceId } : {}) }),
+      await runIngestionBatches({
+        urls: toIngest,
+        sourceId: activeSourceId,
         signal: ctrl.signal,
-      });
-
-      if (!res.ok) {
-        const data = await res.json();
-        setScanError(data.error ?? "Ingest failed");
-        setIngesting(false);
-        return;
-      }
-
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          let evt: Record<string, unknown>;
-          try {
-            evt = JSON.parse(line.slice(6));
-          } catch {
-            continue;
-          }
-
-          const evtType = evt.type as string;
-          const evtUrl = evt.url as string;
+        request: (body, signal) => apiFetch(api("/kb/ingest"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal,
+        }),
+        onEvent: (evt) => {
+          const evtType = evt.type;
+          const evtUrl = evt.url ?? "";
 
           if (evtUrl && ["downloading", "extracting", "chunking", "embedding", "graphing"].includes(evtType)) {
             setDocStatuses((prev) => {
@@ -1068,23 +1043,16 @@ function IngestTab({
               return next;
             });
             setOverallProgress(doneCount / total);
-          } else if (evtType === "complete") {
-            completed = true;
-            setIngestSummary({
-              total,
-              succeeded: succeededCount,
-            });
-            setOverallProgress(1);
-            onIngestComplete();
-          } else if (evtType === "error") {
-            throw new Error(String(evt.message ?? "Ingestion failed"));
           }
-        }
-      }
-      if (!completed) throw new Error(STREAM_INTERRUPTED);
+        },
+      });
+      setIngestSummary({ total, succeeded: succeededCount });
+      setOverallProgress(1);
+      onIngestComplete();
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      setScanError(err instanceof Error ? err.message : STREAM_INTERRUPTED);
+      setScanError(err instanceof Error && err.name === "AbortError"
+        ? "Stopped sending further batches. The current batch may still finish on the server. Refresh status and pending documents before retrying."
+        : err instanceof Error ? err.message : STREAM_INTERRUPTED);
       onIngestComplete();
     } finally {
       setIngesting(false);
@@ -1530,8 +1498,7 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
       });
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error ?? "Upload failed");
+        setError(await readApiError(res, "Upload failed"));
         setUploading(false);
         return;
       }
