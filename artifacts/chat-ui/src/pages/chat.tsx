@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
+const TECHNICAL_ERROR_MESSAGE = "Sorry, I could not process you request due to technical error.";
 
 type Model = "claude-sonnet-4-6" | "claude-haiku-4-5";
 
@@ -428,7 +429,6 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -460,7 +460,6 @@ export default function ChatPage() {
     if (abortRef.current) abortRef.current.abort();
     setMessages([]);
     setInput("");
-    setError(null);
     setIsLoading(false);
     fetch(`${apiBase}/kb/conversations`, {
       method: "POST",
@@ -475,7 +474,6 @@ export default function ChatPage() {
     async (text: string) => {
       if (!text.trim() || isLoading || !conversationId) return;
 
-      setError(null);
       setInput("");
       setIsLoading(true);
 
@@ -505,6 +503,7 @@ export default function ChatPage() {
         const decoder = new TextDecoder();
         let buffer = "";
         let streamError: string | null = null;
+        let completed = false;
 
         outer: while (true) {
           const { done, value } = await reader.read();
@@ -538,6 +537,7 @@ export default function ChatPage() {
                 )
               );
             } else if (evt.type === "done") {
+              completed = true;
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId
@@ -550,10 +550,14 @@ export default function ChatPage() {
                 )
               );
             } else if (evt.type === "error") {
-              streamError = (evt.message as string) ?? "Failed to generate response";
+              streamError = TECHNICAL_ERROR_MESSAGE;
               break outer;
             }
           }
+        }
+
+        if (!completed && !streamError) {
+          streamError = TECHNICAL_ERROR_MESSAGE;
         }
 
         if (streamError) {
@@ -564,7 +568,6 @@ export default function ChatPage() {
                 : m
             )
           );
-          setError(streamError);
         } else {
           setMessages((prev) =>
             prev.map((m) =>
@@ -574,11 +577,11 @@ export default function ChatPage() {
         }
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") return;
-        const msg = err instanceof Error ? err.message : "Something went wrong. Please try again.";
-        setError(msg);
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === assistantMsgId ? { ...m, streaming: false, content: "" } : m
+            m.id === assistantMsgId
+              ? { ...m, streaming: false, content: TECHNICAL_ERROR_MESSAGE, perfStats: undefined }
+              : m
           )
         );
       } finally {
@@ -685,11 +688,6 @@ export default function ChatPage() {
             {messages.map((message) => (
               <MessageBubble key={message.id} message={message} />
             ))}
-            {error && (
-              <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm">
-                <span>{error}</span>
-              </div>
-            )}
             <div ref={messagesEndRef} />
           </div>
         )}
