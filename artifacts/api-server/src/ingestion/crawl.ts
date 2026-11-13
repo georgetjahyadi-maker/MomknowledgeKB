@@ -3,6 +3,7 @@ import * as cheerio from "cheerio";
 import { assertSafeUrl } from "./ssrf-guard.js";
 import { renderWebsiteHtml } from "./browser-renderer.js";
 import { discoverMomFaqUrls, isMomFaqLandingPage } from "./mom-faq-discovery.js";
+import { discoverSitemapUrls, scopedSitemapUrl } from "./sitemap-discovery.js";
 
 const CRAWL_DELAY_MS = 500;
 
@@ -172,6 +173,7 @@ export async function scanUrl(
   const visited = new Set<string>();
   const queue: Array<{ url: string; depth: number }> = [{ url: startUrl, depth: 0 }];
   const resources: DiscoveredResource[] = [];
+  let initialHtml: string | undefined;
 
   if (depth > 0 && isMomFaqLandingPage(startUrl)) {
     onInfo?.("Loading the MOM FAQ page and discovering URLs from its official sitemap. No documents are being ingested.");
@@ -195,6 +197,41 @@ export async function scanUrl(
     }
     onInfo?.(`Discovered ${entries.length} FAQ URLs from MOM's published sitemap, plus the landing page. Titles are inferred from URLs until ingestion. Review the list before ingesting; sitemap coverage is not a guarantee of every live FAQ. Answer pages are rendered with JavaScript when ingested.`);
     return resources;
+  }
+
+  if (depth > 0 && !isFileAttachment(startUrl)) {
+    onInfo?.("Rendering the starting page and checking published sitemaps for URLs within this website section. No documents are being ingested.");
+    initialHtml = await renderWebsiteHtml(startUrl);
+    const discovery = await discoverSitemapUrls(startUrl);
+    if (discovery.entries.length) {
+      const $ = cheerio.load(initialHtml);
+      const candidates = new Map(discovery.entries.map(entry => [entry.url, entry]));
+      const canonicalRoot = scopedSitemapUrl(startUrl, startUrl)!;
+      candidates.delete(canonicalRoot);
+      // Retain directly linked pages and documents that a sitemap may omit.
+      const { pages, files } = extractLinks($, startUrl, allowedHostname, basePath);
+      for (const value of [...pages, ...files]) {
+        const scoped = scopedSitemapUrl(value, startUrl);
+        if (!scoped && !isFileAttachment(value)) continue;
+        const canonical = scoped ?? value;
+        if (canonical === canonicalRoot || candidates.has(canonical)) continue;
+        candidates.set(canonical, { url: canonical, title: new URL(canonical).pathname.split("/").pop() || canonical });
+      }
+      const known = new Set([...ingestedUrls].map(value => scopedSitemapUrl(value, startUrl) ?? value));
+      const add = (resource: DiscoveredResource) => { resources.push(resource); onResource?.(resource); };
+      add({
+        url: startUrl, type: "page", contentLength: Buffer.byteLength(initialHtml),
+        title: $("h1").first().text().trim() || $("title").text().trim() || startUrl,
+        alreadyIngested: known.has(canonicalRoot),
+      });
+      for (const entry of candidates.values()) {
+        add({ ...entry, type: isPdfUrl(entry.url) ? "pdf" : isDocxUrl(entry.url) ? "docx" : "page",
+          alreadyIngested: known.has(scopedSitemapUrl(entry.url, startUrl) ?? entry.url) });
+      }
+      onInfo?.(`Discovered ${resources.length} URLs from published sitemaps and starting-page links. Sitemap pages stay within the selected section; linked documents may be outside it. Titles are inferred until ingestion. Review before ingesting; this does not guarantee every live URL. ${discovery.warnings.join(" ")}`);
+      return resources;
+    }
+    onInfo?.(`No usable sitemap URLs were found for this section. Continuing with JavaScript-rendered link discovery to depth ${depth}; interactive-only links may be missed. ${discovery.warnings.join(" ")}`);
   }
 
   while (queue.length > 0) {
@@ -234,7 +271,7 @@ export async function scanUrl(
         continue;
       }
 
-      const html = await renderWebsiteHtml(url);
+      const html = url === startUrl && initialHtml ? initialHtml : await renderWebsiteHtml(url);
       const $ = cheerio.load(html);
       const title = $("h1").first().text().trim() || $("title").text().trim() || url;
       const contentLength = Buffer.byteLength(html);

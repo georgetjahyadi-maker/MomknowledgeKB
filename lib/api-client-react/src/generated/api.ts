@@ -192,8 +192,11 @@ export function useGetKbStatus<
  * Requires the existing admin API key. Streams discovery events for review;
 does not ingest documents. For the MOM FAQ landing page and depth above
 zero, renders the landing page and discovers FAQ URLs from MOM's official
-sitemap rather than visiting every answer page. Sitemap entries are not
-proof of exhaustive live-site coverage.
+sitemap rather than visiting every answer page. Other page URLs also try
+same-site published sitemaps, scoped to the selected URL section. Without
+usable sitemap entries, scanning continues through JavaScript-rendered
+links up to the requested depth. Info events report discovery limitations.
+Sitemap entries are not proof of exhaustive live-site coverage.
 
  * @summary Discover knowledge-base URLs
  */
