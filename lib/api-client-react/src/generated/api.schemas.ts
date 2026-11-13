@@ -104,3 +104,12 @@ export interface KbMessageRequest {
 export interface ErrorResponse {
   error: string;
 }
+
+export type ScanKbUrlBody = {
+  url: string;
+  /**
+   * @minimum 0
+   * @maximum 10
+   */
+  depth?: number;
+};

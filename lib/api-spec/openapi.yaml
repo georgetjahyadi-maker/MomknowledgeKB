@@ -41,6 +41,49 @@ paths:
               schema:
                 $ref: "#/components/schemas/KbStatus"
 
+  /kb/scan-url:
+    post:
+      operationId: scanKbUrl
+      tags: [kb]
+      summary: Discover knowledge-base URLs
+      description: |
+        Requires the existing admin API key. Streams discovery events for review;
+        does not ingest documents. For the MOM FAQ landing page and depth above
+        zero, renders the landing page and discovers FAQ URLs from MOM's official
+        sitemap rather than visiting every answer page. Sitemap entries are not
+        proof of exhaustive live-site coverage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                depth:
+                  type: integer
+                  minimum: 0
+                  maximum: 10
+                  default: 2
+      responses:
+        "200":
+          description: |
+            SSE data objects: found includes a resource (url, type, optional title
+            and contentLength, alreadyIngested); info includes message; complete
+            includes all resources after they are saved; error includes message.
+            A stream error is not successful completion.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          description: Invalid or unsafe URL
+        "401":
+          description: Admin API key required
+
   /kb/query:
     post:
       operationId: queryKb

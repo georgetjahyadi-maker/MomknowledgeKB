@@ -26,6 +26,7 @@ import type {
   KbQueryRequest,
   KbQueryResponse,
   KbStatus,
+  ScanKbUrlBody,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -186,6 +187,98 @@ export function useGetKbStatus<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * Requires the existing admin API key. Streams discovery events for review;
+does not ingest documents. For the MOM FAQ landing page and depth above
+zero, renders the landing page and discovers FAQ URLs from MOM's official
+sitemap rather than visiting every answer page. Sitemap entries are not
+proof of exhaustive live-site coverage.
+
+ * @summary Discover knowledge-base URLs
+ */
+export const getScanKbUrlUrl = () => {
+  return `/api/kb/scan-url`;
+};
+
+export const scanKbUrl = async (
+  scanKbUrlBody: ScanKbUrlBody,
+  options?: RequestInit,
+): Promise<string> => {
+  return customFetch<string>(getScanKbUrlUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(scanKbUrlBody),
+  });
+};
+
+export const getScanKbUrlMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof scanKbUrl>>,
+    TError,
+    { data: BodyType<ScanKbUrlBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof scanKbUrl>>,
+  TError,
+  { data: BodyType<ScanKbUrlBody> },
+  TContext
+> => {
+  const mutationKey = ["scanKbUrl"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof scanKbUrl>>,
+    { data: BodyType<ScanKbUrlBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return scanKbUrl(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ScanKbUrlMutationResult = NonNullable<
+  Awaited<ReturnType<typeof scanKbUrl>>
+>;
+export type ScanKbUrlMutationBody = BodyType<ScanKbUrlBody>;
+export type ScanKbUrlMutationError = ErrorType<void>;
+
+/**
+ * @summary Discover knowledge-base URLs
+ */
+export const useScanKbUrl = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof scanKbUrl>>,
+    TError,
+    { data: BodyType<ScanKbUrlBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof scanKbUrl>>,
+  TError,
+  { data: BodyType<ScanKbUrlBody> },
+  TContext
+> => {
+  return useMutation(getScanKbUrlMutationOptions(options));
+};
 
 /**
  * Retrieves relevant passages and synthesises a grounded answer using the LLM

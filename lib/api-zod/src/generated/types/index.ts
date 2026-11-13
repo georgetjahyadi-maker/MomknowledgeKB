@@ -20,3 +20,4 @@ export * from "./kbStatus";
 export * from "./kbStatusStatus";
 export * from "./kbStatusWebsiteCrawler";
 export * from "./querySource";
+export * from "./scanKbUrlBody";

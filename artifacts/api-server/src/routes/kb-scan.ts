@@ -55,7 +55,8 @@ router.post("/kb/scan-url", adminAuth, async (req, res) => {
       ingestedUrls,
       (resource) => {
         sendEvent({ type: "found", resource });
-      }
+      },
+      (message) => sendEvent({ type: "info", message }),
     );
 
     // A completed scan must already be available to the pending-documents API.

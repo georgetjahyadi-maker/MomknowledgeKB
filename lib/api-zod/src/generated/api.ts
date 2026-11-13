@@ -33,6 +33,28 @@ export const GetKbStatusResponse = zod.object({
 });
 
 /**
+ * Requires the existing admin API key. Streams discovery events for review;
+does not ingest documents. For the MOM FAQ landing page and depth above
+zero, renders the landing page and discovers FAQ URLs from MOM's official
+sitemap rather than visiting every answer page. Sitemap entries are not
+proof of exhaustive live-site coverage.
+
+ * @summary Discover knowledge-base URLs
+ */
+export const scanKbUrlBodyDepthDefault = 2;
+export const scanKbUrlBodyDepthMin = 0;
+export const scanKbUrlBodyDepthMax = 10;
+
+export const ScanKbUrlBody = zod.object({
+  url: zod.string().url(),
+  depth: zod
+    .number()
+    .min(scanKbUrlBodyDepthMin)
+    .max(scanKbUrlBodyDepthMax)
+    .default(scanKbUrlBodyDepthDefault),
+});
+
+/**
  * Retrieves relevant passages and synthesises a grounded answer using the LLM
  * @summary Query the knowledge base
  */

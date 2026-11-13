@@ -2,6 +2,7 @@ import axios from "axios";
 import * as cheerio from "cheerio";
 import { assertSafeUrl } from "./ssrf-guard.js";
 import { renderWebsiteHtml } from "./browser-renderer.js";
+import { discoverMomFaqUrls, isMomFaqLandingPage } from "./mom-faq-discovery.js";
 
 const CRAWL_DELAY_MS = 500;
 
@@ -161,7 +162,8 @@ export async function scanUrl(
   startUrl: string,
   depth: number,
   ingestedUrls: Set<string>,
-  onResource?: (resource: DiscoveredResource) => void
+  onResource?: (resource: DiscoveredResource) => void,
+  onInfo?: (message: string) => void,
 ): Promise<DiscoveredResource[]> {
   const parsed = new URL(startUrl);
   const allowedHostname = parsed.hostname;
@@ -170,6 +172,30 @@ export async function scanUrl(
   const visited = new Set<string>();
   const queue: Array<{ url: string; depth: number }> = [{ url: startUrl, depth: 0 }];
   const resources: DiscoveredResource[] = [];
+
+  if (depth > 0 && isMomFaqLandingPage(startUrl)) {
+    onInfo?.("Loading the MOM FAQ page and discovering URLs from its official sitemap. No documents are being ingested.");
+    const html = await renderWebsiteHtml(startUrl);
+    const $ = cheerio.load(html);
+    const entries = await discoverMomFaqUrls(startUrl);
+    const root: DiscoveredResource = {
+      url: startUrl, type: "page",
+      title: $("h1").first().text().trim() || $("title").text().trim() || "MOM FAQ",
+      contentLength: Buffer.byteLength(html),
+      alreadyIngested: ingestedUrls.has(startUrl),
+    };
+    resources.push(root);
+    onResource?.(root);
+    for (const entry of entries) {
+      const resource: DiscoveredResource = {
+        ...entry, type: "page", alreadyIngested: ingestedUrls.has(entry.url),
+      };
+      resources.push(resource);
+      onResource?.(resource);
+    }
+    onInfo?.(`Discovered ${entries.length} FAQ URLs from MOM's published sitemap, plus the landing page. Titles are inferred from URLs until ingestion. Review the list before ingesting; sitemap coverage is not a guarantee of every live FAQ. Answer pages are rendered with JavaScript when ingested.`);
+    return resources;
+  }
 
   while (queue.length > 0) {
     const item = queue.shift();

@@ -758,6 +758,7 @@ function IngestTab({
   const [activeSourceId, setActiveSourceId] = useState<number | null>(prefillSourceId ?? null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanInfo, setScanInfo] = useState<string | null>(null);
   const [scanLiveResources, setScanLiveResources] = useState<DiscoveredResource[]>([]);
   const [resources, setResources] = useState<DiscoveredResource[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -818,6 +819,7 @@ function IngestTab({
 
   async function doScan(scanUrl: string, scanDepth: number) {
     setScanError(null);
+    setScanInfo(null);
     setResources([]);
     setScanLiveResources([]);
     setSelected(new Set());
@@ -857,7 +859,9 @@ function IngestTab({
           let evt: Record<string, unknown>;
           try { evt = JSON.parse(line.slice(6)); } catch { continue; }
 
-          if (evt.type === "found") {
+          if (evt.type === "info") {
+            setScanInfo(String(evt.message ?? ""));
+          } else if (evt.type === "found") {
             const resource = evt.resource as DiscoveredResource;
             setScanLiveResources((prev) => [...prev, resource]);
           } else if (evt.type === "complete") {
@@ -1202,6 +1206,12 @@ function IngestTab({
           )}
         </button>
       </form>
+
+      {scanInfo && (
+        <div role="status" className="px-4 py-3 rounded-xl bg-muted/40 border border-border text-sm text-muted-foreground">
+          {scanInfo}
+        </div>
+      )}
 
       {scanError && (
         <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm">
