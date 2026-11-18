@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
-import { retrieve, synthesizeAnswer, assessAnswerability, NO_MATCH_ANSWER } from "../retrieval/index.js";
+import { retrieve, synthesizeAnswer, NO_MATCH_ANSWER } from "../retrieval/index.js";
 import { SUPPORTED_MODELS, DEFAULT_MODEL } from "../retrieval/synthesizer.js";
 import {
   createNoMatchQueryResponse,
@@ -32,13 +32,9 @@ router.post("/kb/query", adminAuth, async (req, res) => {
       return;
     }
 
-    const supportingChunks = await assessAnswerability(question, chunks, [], model);
-    if (!supportingChunks) {
-      res.json(createNoMatchQueryResponse(chunks.length));
-      return;
-    }
-
-    const { answer, sources } = await synthesizeAnswer(question, supportingChunks, [], model);
+    // As in live chat, the answer model checks sufficiency while generating
+    // grounded text. Avoid a separate classifier call for every KB query.
+    const { answer, sources } = await synthesizeAnswer(question, chunks, [], model);
     if (answer.trim() === NO_MATCH_ANSWER) {
       res.json(createNoMatchQueryResponse(chunks.length));
       return;
