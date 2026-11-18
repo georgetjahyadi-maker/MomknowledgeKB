@@ -26,7 +26,7 @@ const MAX_BACKOFF_MS = 30_000;
 
 function isRateLimitError(
   err: unknown,
-): err is { status: number; headers?: Record<string, string> } {
+): err is { status: number; headers?: Headers | Record<string, string> } {
   return (
     typeof err === "object" &&
     err !== null &&
@@ -36,13 +36,20 @@ function isRateLimitError(
 }
 
 function getRetryAfterMs(
-  err: { headers?: Record<string, string> },
+  err: { headers?: Headers | Record<string, string> },
   attempt: number,
 ): number {
-  const retryAfterSec = err.headers?.["retry-after"];
-  if (retryAfterSec) {
-    const parsed = parseInt(retryAfterSec, 10);
-    if (!isNaN(parsed) && parsed > 0) return parsed * 1_000;
+  const headers = err.headers;
+  const retryAfter = headers instanceof Headers
+    ? headers.get("retry-after")
+    : headers?.["retry-after"];
+  if (retryAfter?.trim()) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
+    const retryAt = Date.parse(retryAfter);
+    if (Number.isNaN(seconds) && Number.isFinite(retryAt)) {
+      return Math.max(0, retryAt - Date.now());
+    }
   }
   // Exponential backoff with jitter as fallback
   return Math.min(
