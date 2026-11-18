@@ -18,8 +18,42 @@ interface ClassifierResponse {
   stop_reason: string | null;
 }
 
-// Only malformed model output is retried. Transport/provider errors propagate.
-export async function assessAnswerabilityWithRetry(
+// --- Rate-limit retry helpers ---
+
+const MAX_RATE_LIMIT_RETRIES = 4;
+const BASE_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 30_000;
+
+function isRateLimitError(
+  err: unknown,
+): err is { status: number; headers?: Record<string, string> } {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "status" in err &&
+    (err as { status: unknown }).status === 429
+  );
+}
+
+function getRetryAfterMs(
+  err: { headers?: Record<string, string> },
+  attempt: number,
+): number {
+  const retryAfterSec = err.headers?.["retry-after"];
+  if (retryAfterSec) {
+    const parsed = parseInt(retryAfterSec, 10);
+    if (!isNaN(parsed) && parsed > 0) return parsed * 1_000;
+  }
+  // Exponential backoff with jitter as fallback
+  return Math.min(
+    BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 500,
+    MAX_BACKOFF_MS,
+  );
+}
+
+// Only malformed model output is retried by the inner loop.
+// Transport/provider 429s are retried by the outer wrapper below.
+async function assessAnswerabilityOnce(
   chunks: RetrievedChunk[],
   request: (attempt: number) => Promise<ClassifierResponse>,
   onRetry?: (error: AnswerabilityResponseError) => void,
@@ -29,14 +63,18 @@ export async function assessAnswerabilityWithRetry(
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await request(attempt);
     try {
-      const tools = response.content.filter((block) => block.type === "tool_use");
+      const tools = response.content.filter(
+        (block) => block.type === "tool_use",
+      );
       if (tools.length > 0 || response.stop_reason === "tool_use") {
         if (
           response.stop_reason !== "tool_use" ||
           tools.length !== 1 ||
           tools[0].name !== "submit_answerability"
         ) {
-          throw new AnswerabilityResponseError("Answerability classifier returned an invalid tool response");
+          throw new AnswerabilityResponseError(
+            "Answerability classifier returned an invalid tool response",
+          );
         }
         return validateAnswerabilityDecision(tools[0].input, chunks);
       }
@@ -58,12 +96,44 @@ export async function assessAnswerabilityWithRetry(
     }
   }
 
-  throw new AnswerabilityResponseError("Answerability classifier attempts exhausted");
+  throw new AnswerabilityResponseError(
+    "Answerability classifier attempts exhausted",
+  );
+}
+
+// Public entry point — wraps assessAnswerabilityOnce with 429 retry + backoff.
+export async function assessAnswerabilityWithRetry(
+  chunks: RetrievedChunk[],
+  request: (attempt: number) => Promise<ClassifierResponse>,
+  onRetry?: (error: AnswerabilityResponseError) => void,
+): Promise<RetrievedChunk[] | null> {
+  for (
+    let rateLimitAttempt = 0;
+    rateLimitAttempt < MAX_RATE_LIMIT_RETRIES;
+    rateLimitAttempt++
+  ) {
+    try {
+      return await assessAnswerabilityOnce(chunks, request, onRetry);
+    } catch (err) {
+      if (
+        isRateLimitError(err) &&
+        rateLimitAttempt < MAX_RATE_LIMIT_RETRIES - 1
+      ) {
+        const waitMs = getRetryAfterMs(err, rateLimitAttempt);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  // Should be unreachable, but satisfies TypeScript
+  throw new AnswerabilityResponseError("Rate limit retries exhausted");
 }
 
 export function parseAnswerabilityDecision(
   responseText: string,
-  chunks: RetrievedChunk[]
+  chunks: RetrievedChunk[],
 ): RetrievedChunk[] | null {
   const jsonText = responseText
     .trim()
@@ -74,7 +144,9 @@ export function parseAnswerabilityDecision(
   try {
     decision = JSON.parse(jsonText);
   } catch {
-    throw new AnswerabilityResponseError("Answerability classifier returned invalid JSON");
+    throw new AnswerabilityResponseError(
+      "Answerability classifier returned invalid JSON",
+    );
   }
 
   return validateAnswerabilityDecision(decision, chunks);
@@ -90,23 +162,32 @@ function validateAnswerabilityDecision(
     !("verdict" in decision) ||
     !("supportingPassages" in decision)
   ) {
-    throw new AnswerabilityResponseError("Answerability classifier returned an invalid decision");
+    throw new AnswerabilityResponseError(
+      "Answerability classifier returned an invalid decision",
+    );
   }
 
   const candidate = decision as Partial<AnswerabilityDecision>;
   if (
-    (candidate.verdict !== "answerable" && candidate.verdict !== "no_answerable") ||
+    (candidate.verdict !== "answerable" &&
+      candidate.verdict !== "no_answerable") ||
     !Array.isArray(candidate.supportingPassages) ||
     !candidate.supportingPassages.every(Number.isInteger)
   ) {
-    throw new AnswerabilityResponseError("Answerability classifier returned an invalid decision");
+    throw new AnswerabilityResponseError(
+      "Answerability classifier returned an invalid decision",
+    );
   }
 
   if (
-    (candidate.verdict === "answerable" && candidate.supportingPassages.length === 0) ||
-    (candidate.verdict === "no_answerable" && candidate.supportingPassages.length !== 0)
+    (candidate.verdict === "answerable" &&
+      candidate.supportingPassages.length === 0) ||
+    (candidate.verdict === "no_answerable" &&
+      candidate.supportingPassages.length !== 0)
   ) {
-    throw new AnswerabilityResponseError("Answerability classifier returned contradictory evidence");
+    throw new AnswerabilityResponseError(
+      "Answerability classifier returned contradictory evidence",
+    );
   }
 
   const indexes = candidate.supportingPassages as number[];
@@ -114,7 +195,9 @@ function validateAnswerabilityDecision(
     new Set(indexes).size !== indexes.length ||
     indexes.some((index) => index < 1 || index > chunks.length)
   ) {
-    throw new AnswerabilityResponseError("Answerability classifier returned invalid passage references");
+    throw new AnswerabilityResponseError(
+      "Answerability classifier returned invalid passage references",
+    );
   }
 
   if (candidate.verdict === "no_answerable") return null;
@@ -135,7 +218,7 @@ export function createNoMatchQueryResponse(retrievedChunks: number) {
 export function createQueryResponse(
   answer: string,
   sources: QuerySource[],
-  retrievedChunks: number
+  retrievedChunks: number,
 ) {
   return { answer, sources, retrievedChunks };
 }
