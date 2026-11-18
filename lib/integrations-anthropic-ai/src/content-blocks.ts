@@ -22,7 +22,11 @@ export function makePdfDocumentBlock(base64Data: string): ContentBlockParam {
 
 export function makeImageBlock(
   base64Data: string,
-  mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" = "image/png"
+  mediaType:
+    | "image/png"
+    | "image/jpeg"
+    | "image/gif"
+    | "image/webp" = "image/png",
 ): ContentBlockParam {
   const block: ImageBlockParam = {
     type: "image",
