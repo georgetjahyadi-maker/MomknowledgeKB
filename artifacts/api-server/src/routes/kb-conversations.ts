@@ -117,7 +117,7 @@ const MessageBodySchema = z.object({
   model: z.enum(SUPPORTED_MODELS).optional(),
 });
 
-router.post("/kb/conversations", rateLimiter(10, 60_000), async (req, res) => {
+router.post("/kb/conversations", rateLimiter(100, 60_000), async (req, res) => {
   try {
     const [conversation] = await db
       .insert(kbConversationsTable)
