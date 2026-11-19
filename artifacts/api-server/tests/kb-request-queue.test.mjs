@@ -12,8 +12,8 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-test("the default queue wait is five minutes", () => {
-  assert.equal(KB_QUEUE_WAIT_MS, 5 * 60 * 1000);
+test("the default queue wait is two minutes", () => {
+  assert.equal(KB_QUEUE_WAIT_MS, 2 * 60 * 1000);
 });
 
 test("100 accepted mixed workloads share ten slots; request 101 receives 429", async () => {
