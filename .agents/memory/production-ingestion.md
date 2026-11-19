@@ -15,8 +15,8 @@ Database connection error events must be handled both on idle pools and on check
 
 **How to apply:** Preserve explicit pool/client error handling when changing ingestion or database setup. Test connection-failure paths separately from ordinary query errors, and never return a failed or possibly still-locked session to the connection pool.
 
-Production ingestion should be manually initiated in batches of 10, not automatically resumed as a bulk operation.
+Bulk ingestion must remain available; a request to process manually in batches of 10 is not a request to remove bulk functionality.
 
-**Why:** The user requested stopping all ingestion so they can run it manually 10 documents at a time.
+**Why:** The user clarified “dont remove the functionality of bulk ingestion” after requesting manual batches, and subsequently requested full production FAQ ingestion.
 
-**How to apply:** Do not automatically resume pending FAQ ingestion or full-site ingestion. Treat a later request to ingest as manual batches of 10 unless the user explicitly changes this instruction. A saved `running` status is not permission to clear a lock or start another worker.
+**How to apply:** Follow the scope of the current ingestion request rather than enforcing batches of 10 as a permanent restriction. Do not remove bulk controls. A saved `running` status is not permission to clear a lock or start another worker.
