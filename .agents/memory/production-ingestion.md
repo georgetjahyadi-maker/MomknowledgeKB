@@ -14,3 +14,9 @@ Database connection error events must be handled both on idle pools and on check
 **Why:** A production investigation confirmed that unexpectedly terminated idle PostgreSQL connections caused unhandled error events and API-process crashes. The reason PostgreSQL terminated those connections was not established; do not label it pool exhaustion without evidence.
 
 **How to apply:** Preserve explicit pool/client error handling when changing ingestion or database setup. Test connection-failure paths separately from ordinary query errors, and never return a failed or possibly still-locked session to the connection pool.
+
+Production ingestion should be manually initiated in batches of 10, not automatically resumed as a bulk operation.
+
+**Why:** The user requested stopping all ingestion so they can run it manually 10 documents at a time.
+
+**How to apply:** Do not automatically resume pending FAQ ingestion or full-site ingestion. Treat a later request to ingest as manual batches of 10 unless the user explicitly changes this instruction. A saved `running` status is not permission to clear a lock or start another worker.
