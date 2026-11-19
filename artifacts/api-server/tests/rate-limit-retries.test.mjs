@@ -155,7 +155,7 @@ test("live stream stops after four 429 attempts and passes other errors through"
   }
 });
 
-test("50 simultaneous live-chat requests never exceed three active streams", async () => {
+test("50 simultaneous live-chat requests never exceed ten active streams", async () => {
   let active = 0;
   let peak = 0;
   globalThis.__kbTestStream = async function* (message) {
@@ -174,7 +174,7 @@ test("50 simultaneous live-chat requests never exceed three active streams", asy
       route.streamWithRetry(`question ${i}`, chunks, [], "claude-haiku-4-5", d => deltas.push(d)));
     assert.deepEqual(deltas, [`question ${i}`]);
   }));
-  assert.equal(peak, 3);
+  assert.equal(peak, 10);
   assert.equal(active, 0);
   assert.equal(route.llmQueue.size, 0);
 });

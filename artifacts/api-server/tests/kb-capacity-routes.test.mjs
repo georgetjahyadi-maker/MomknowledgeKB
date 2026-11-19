@@ -123,8 +123,8 @@ test("100 actual chat and query handlers share capacity, preserve replies, rejec
   });
   const requests = Array.from({ length: 100 }, (_, i) => invoke(i % 2 ? "chat" : "api", `Question ${i}`));
   await tick();
-  assert.equal(queue.pending, 3);
-  assert.equal(queue.size, 97);
+  assert.equal(queue.pending, 10);
+  assert.equal(queue.size, 90);
   const savedBeforeOverflow = io.saved.length;
   for (const kind of ["api", "chat"]) {
     const overflow = invoke(kind);
@@ -138,7 +138,7 @@ test("100 actual chat and query handlers share capacity, preserve replies, rejec
   gate.resolve();
   await Promise.all(requests.map(r => r.completion));
   await tick();
-  assert.equal(peak, 3);
+  assert.equal(peak, 10);
   assert.equal(queue.size + queue.pending, 0);
   for (let i = 0; i < requests.length; i++) {
     const { res } = requests[i];
@@ -206,7 +206,7 @@ test("a partial answer is never restarted after a rate limit, and non-rate fault
 test("disconnecting a waiting chat removes work without saving messages or making model calls", async () => {
   const gate = deferred();
   const io = harness({ async retrieve() { await gate.promise; return evidence; } });
-  const active = [invoke("api"), invoke("api"), invoke("api")];
+  const active = Array.from({ length: 10 }, () => invoke("api"));
   await tick();
   const waiting = invoke("chat");
   await tick();

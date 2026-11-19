@@ -12,7 +12,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-test("100 accepted mixed workloads share three slots; request 101 receives 429", async () => {
+test("100 accepted mixed workloads share ten slots; request 101 receives 429", async () => {
   const queue = new KbRequestQueue();
   const gate = deferred();
   let active = 0, peak = 0;
@@ -24,14 +24,14 @@ test("100 accepted mixed workloads share three slots; request 101 receives 429",
     return `${index % 2 ? "chat" : "api"} ${index}`;
   }));
   await tick();
-  assert.equal(queue.pending, 3);
-  assert.equal(queue.size, 97);
+  assert.equal(queue.pending, 10);
+  assert.equal(queue.size, 90);
   await assert.rejects(queue.run(async () => "overflow"), error =>
     error instanceof KbCapacityError && error.status === 429);
   gate.resolve();
   assert.equal((await Promise.all(results)).length, 100);
   await tick();
-  assert.equal(peak, 3);
+  assert.equal(peak, 10);
   assert.equal(queue.size + queue.pending, 0);
   assert.equal(await queue.run(async () => "recovered"), "recovered");
 });
