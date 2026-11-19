@@ -2,7 +2,7 @@
 // not an increase to the provider's request/token allowance.
 export const KB_MAX_REQUESTS = 100;
 export const KB_CONCURRENCY = 10;
-export const KB_QUEUE_WAIT_MS = 120_000;
+export const KB_QUEUE_WAIT_MS = 300_000;
 export const KB_RETRY_AFTER_SECONDS = 15;
 
 export class KbCapacityError extends Error {

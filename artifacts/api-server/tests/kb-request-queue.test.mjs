@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  KbRequestQueue, KbCapacityError, kbRetryAfterSeconds, isKbRateLimitError,
+  KbRequestQueue, KbCapacityError, kbRetryAfterSeconds, isKbRateLimitError, KB_QUEUE_WAIT_MS,
 } from "../src/lib/kb-request-queue.ts";
 import { rateLimiter } from "../src/middleware/rateLimiter.ts";
 
@@ -11,6 +11,10 @@ const deferred = () => {
   const promise = new Promise(r => { resolve = r; });
   return { promise, resolve };
 };
+
+test("the default queue wait is five minutes", () => {
+  assert.equal(KB_QUEUE_WAIT_MS, 5 * 60 * 1000);
+});
 
 test("100 accepted mixed workloads share ten slots; request 101 receives 429", async () => {
   const queue = new KbRequestQueue();
