@@ -4,6 +4,7 @@ import {
   tryAcquireIngestionLock,
   releaseIngestionLock,
   assertIngestionLockHealthy,
+  withIngestionClient,
 } from "../ingestion/ingestion-service.js";
 import { acquireLockForRequest } from "../lib/database-errors.js";
 import { adminAuth } from "../middleware/adminAuth.js";
@@ -27,10 +28,8 @@ router.post("/kb/regraph", adminAuth, async (req, res) => {
   };
 
   try {
-    await runRegraph((event) => {
-      assertIngestionLockHealthy(lockClient);
-      sendEvent(event);
-    });
+    await withIngestionClient(lockClient, () => assertIngestionLockHealthy(lockClient),
+      () => runRegraph(sendEvent));
   } catch (err: unknown) {
     req.log.error({ err }, "Re-graph failed");
     sendEvent({ type: "failed", message: "Re-graph failed unexpectedly" });

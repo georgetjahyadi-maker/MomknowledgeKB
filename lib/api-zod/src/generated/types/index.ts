@@ -7,9 +7,17 @@
  */
 
 export * from "./createConversationRequest";
+export * from "./createKbJobInput";
+export * from "./createKbJobInputKind";
 export * from "./errorResponse";
+export * from "./getKbJobParams";
 export * from "./healthStatus";
 export * from "./kbConversation";
+export * from "./kbJob";
+export * from "./kbJobDetail";
+export * from "./kbJobItem";
+export * from "./kbJobKind";
+export * from "./kbJobStatus";
 export * from "./kbMessage";
 export * from "./kbMessageRequest";
 export * from "./kbMessageRole";

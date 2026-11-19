@@ -1,6 +1,7 @@
 import app from "./app";
 import { logger } from "./lib/logger";
 import { seedDefaultSources } from "./routes/kb-sources.js";
+import { startJobWorker } from "./ingestion/job-worker.js";
 
 const rawPort = process.env["PORT"];
 
@@ -23,6 +24,7 @@ app.listen(port, async (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  startJobWorker();
 
   try {
     await seedDefaultSources();

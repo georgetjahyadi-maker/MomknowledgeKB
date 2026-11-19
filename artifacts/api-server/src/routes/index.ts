@@ -11,6 +11,7 @@ import kbDocumentsRouter from "./kb-documents.js";
 import kbRegraphRouter from "./kb-regraph.js";
 import adminMigrateRouter from "./admin-migrate.js";
 import authRouter from "./auth.js";
+import kbJobsRouter from "./kb-jobs.js";
 
 const router: IRouter = Router();
 
@@ -26,5 +27,6 @@ router.use(kbUploadsRouter);
 router.use(kbDocumentsRouter);
 router.use(kbRegraphRouter);
 router.use(adminMigrateRouter);
+router.use(kbJobsRouter);
 
 export default router;

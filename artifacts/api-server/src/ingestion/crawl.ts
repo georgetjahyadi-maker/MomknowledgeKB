@@ -4,6 +4,7 @@ import { assertSafeUrl } from "./ssrf-guard.js";
 import { renderWebsiteHtml } from "./browser-renderer.js";
 import { discoverMomFaqUrls, isMomFaqLandingPage } from "./mom-faq-discovery.js";
 import { discoverSitemapUrls, scopedSitemapUrl } from "./sitemap-discovery.js";
+import { logger } from "../lib/logger.js";
 
 const CRAWL_DELAY_MS = 500;
 
@@ -308,7 +309,7 @@ export async function scanUrl(
   return resources;
 }
 
-export async function crawlPage(url: string, allowedHostname: string, basePath?: string): Promise<{
+export async function crawlPage(url: string, allowedHostname: string, basePath?: string, onFailure?: (message: string) => void): Promise<{
   page: CrawledPage;
   linkedPages: string[];
   linkedPdfs: string[];
@@ -327,7 +328,8 @@ export async function crawlPage(url: string, allowedHostname: string, basePath?:
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`  [WARN] Failed to crawl ${url}: ${msg}`);
+    logger.warn({ url, crawlError: msg }, "Failed to crawl page");
+    onFailure?.(msg);
     return null;
   }
 }

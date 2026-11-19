@@ -30,6 +30,9 @@ app.use(
   }),
 );
 app.use(cors());
+// A full FAQ selection exceeds Express's default 100 KB JSON limit.
+// Restrict the larger allowance to the persisted-job submission endpoint.
+app.use("/api/kb/jobs", express.json({ limit: "8mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(requestBodyErrorHandler);

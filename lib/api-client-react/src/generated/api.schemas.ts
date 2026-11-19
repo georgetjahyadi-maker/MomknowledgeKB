@@ -5,6 +5,78 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export type CreateKbJobInputKind =
+  (typeof CreateKbJobInputKind)[keyof typeof CreateKbJobInputKind];
+
+export const CreateKbJobInputKind = {
+  ingestion: "ingestion",
+  graph: "graph",
+} as const;
+
+export interface CreateKbJobInput {
+  kind: CreateKbJobInputKind;
+  /**
+   * @minItems 1
+   * @maxItems 20000
+   */
+  urls?: string[];
+  /** @minimum 1 */
+  sourceId?: number;
+}
+
+export type KbJobKind = (typeof KbJobKind)[keyof typeof KbJobKind];
+
+export const KbJobKind = {
+  ingestion: "ingestion",
+  graph: "graph",
+} as const;
+
+export type KbJobStatus = (typeof KbJobStatus)[keyof typeof KbJobStatus];
+
+export const KbJobStatus = {
+  queued: "queued",
+  running: "running",
+  retrying: "retrying",
+  cancelling: "cancelling",
+  cancelled: "cancelled",
+  failed: "failed",
+  completed: "completed",
+} as const;
+
+export interface KbJob {
+  id: number;
+  kind: KbJobKind;
+  status: KbJobStatus;
+  phase: string;
+  total: number;
+  completed: number;
+  failed: number;
+  /** @nullable */
+  parentJobId?: number | null;
+  /** @nullable */
+  error?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KbJobItem {
+  id: number;
+  key: string;
+  kind: string;
+  status: string;
+  phase: string;
+  attempts: number;
+  /** @nullable */
+  error?: string | null;
+}
+
+export interface KbJobDetail {
+  job: KbJob;
+  items: KbJobItem[];
+  offset: number;
+  hasMore: boolean;
+}
+
 export interface KbScanInput {
   url: string;
   /**
@@ -118,3 +190,10 @@ export interface ErrorResponse {
  * Request rate, queue capacity, queue wait, or upstream AI rate limit exceeded. Retry after the indicated delay using the same conversation.
  */
 export type KbThrottledResponse = ErrorResponse;
+
+export type GetKbJobParams = {
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+};

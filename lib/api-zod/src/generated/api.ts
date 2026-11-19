@@ -8,6 +8,168 @@
 import * as zod from "zod";
 
 /**
+ * Requires the existing admin API key. Polling never starts or restarts a job.
+ * @summary List the latest saved ingestion and graph jobs
+ */
+export const ListKbJobsResponseItem = zod.object({
+  id: zod.number(),
+  kind: zod.enum(["ingestion", "graph"]),
+  status: zod.enum([
+    "queued",
+    "running",
+    "retrying",
+    "cancelling",
+    "cancelled",
+    "failed",
+    "completed",
+  ]),
+  phase: zod.string(),
+  total: zod.number(),
+  completed: zod.number(),
+  failed: zod.number(),
+  parentJobId: zod.number().nullish(),
+  error: zod.string().nullish(),
+  createdAt: zod.string(),
+  updatedAt: zod.string(),
+});
+export const ListKbJobsResponse = zod.array(ListKbJobsResponseItem);
+
+/**
+ * Requires the existing admin API key. Persists the complete selection before
+returning 202. URL ingestion runs in batches of at most 10, independent of
+browser connections. Successful ingestion creates a separate graph job.
+Existing legacy streaming endpoints remain available.
+
+ * @summary Save a background ingestion or graph job
+ */
+export const createKbJobBodyUrlsMax = 20000;
+
+export const CreateKbJobBody = zod.object({
+  kind: zod.enum(["ingestion", "graph"]),
+  urls: zod
+    .array(zod.string().url())
+    .min(1)
+    .max(createKbJobBodyUrlsMax)
+    .optional(),
+  sourceId: zod.number().min(1).optional(),
+});
+
+/**
+ * @summary Get a saved job and paginated URL or graph progress
+ */
+
+export const GetKbJobParams = zod.object({
+  id: zod.coerce.number().min(1),
+});
+
+export const getKbJobQueryOffsetDefault = 0;
+export const getKbJobQueryOffsetMin = 0;
+
+export const GetKbJobQueryParams = zod.object({
+  offset: zod.coerce
+    .number()
+    .min(getKbJobQueryOffsetMin)
+    .default(getKbJobQueryOffsetDefault),
+});
+
+export const GetKbJobResponse = zod.object({
+  job: zod.object({
+    id: zod.number(),
+    kind: zod.enum(["ingestion", "graph"]),
+    status: zod.enum([
+      "queued",
+      "running",
+      "retrying",
+      "cancelling",
+      "cancelled",
+      "failed",
+      "completed",
+    ]),
+    phase: zod.string(),
+    total: zod.number(),
+    completed: zod.number(),
+    failed: zod.number(),
+    parentJobId: zod.number().nullish(),
+    error: zod.string().nullish(),
+    createdAt: zod.string(),
+    updatedAt: zod.string(),
+  }),
+  items: zod.array(
+    zod.object({
+      id: zod.number(),
+      key: zod.string(),
+      kind: zod.string(),
+      status: zod.string(),
+      phase: zod.string(),
+      attempts: zod.number(),
+      error: zod.string().nullish(),
+    }),
+  ),
+  offset: zod.number(),
+  hasMore: zod.boolean(),
+});
+
+/**
+ * @summary Request safe cancellation, preserving completed items
+ */
+
+export const CancelKbJobParams = zod.object({
+  id: zod.coerce.number().min(1),
+});
+
+export const CancelKbJobResponse = zod.object({
+  id: zod.number(),
+  kind: zod.enum(["ingestion", "graph"]),
+  status: zod.enum([
+    "queued",
+    "running",
+    "retrying",
+    "cancelling",
+    "cancelled",
+    "failed",
+    "completed",
+  ]),
+  phase: zod.string(),
+  total: zod.number(),
+  completed: zod.number(),
+  failed: zod.number(),
+  parentJobId: zod.number().nullish(),
+  error: zod.string().nullish(),
+  createdAt: zod.string(),
+  updatedAt: zod.string(),
+});
+
+/**
+ * @summary Resume failed or cancelled work without repeating completed items
+ */
+
+export const ResumeKbJobParams = zod.object({
+  id: zod.coerce.number().min(1),
+});
+
+export const ResumeKbJobResponse = zod.object({
+  id: zod.number(),
+  kind: zod.enum(["ingestion", "graph"]),
+  status: zod.enum([
+    "queued",
+    "running",
+    "retrying",
+    "cancelling",
+    "cancelled",
+    "failed",
+    "completed",
+  ]),
+  phase: zod.string(),
+  total: zod.number(),
+  completed: zod.number(),
+  failed: zod.number(),
+  parentJobId: zod.number().nullish(),
+  error: zod.string().nullish(),
+  createdAt: zod.string(),
+  updatedAt: zod.string(),
+});
+
+/**
  * Returns server health status
  * @summary Health check
  */

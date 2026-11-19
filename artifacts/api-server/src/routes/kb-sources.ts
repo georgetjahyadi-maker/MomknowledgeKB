@@ -7,6 +7,7 @@ import {
   tryAcquireIngestionLock,
   releaseIngestionLock,
   assertIngestionLockHealthy,
+  withIngestionClient,
 } from "../ingestion/ingestion-service.js";
 import { acquireLockForRequest } from "../lib/database-errors.js";
 import { assertSafeUrl, SsrfError } from "../ingestion/ssrf-guard.js";
@@ -277,10 +278,8 @@ router.post("/kb/sources/:id/reingest", adminAuth, async (req, res) => {
     };
 
     try {
-      await runIngestion(urls, (event) => {
-        assertIngestionLockHealthy(lockClient);
-        sendEvent(event);
-      }, source.id);
+      await withIngestionClient(lockClient, () => assertIngestionLockHealthy(lockClient),
+        () => runIngestion(urls, sendEvent, source.id));
     } catch (err: unknown) {
       req.log.error({ err }, "Re-ingestion failed");
       sendEvent({ type: "error", message: "Re-ingestion failed unexpectedly" });

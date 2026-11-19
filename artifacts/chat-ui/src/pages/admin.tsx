@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useLocation } from "wouter";
-import { readApiError, runIngestionBatches, STREAM_INTERRUPTED } from "../lib/ingestion-requests";
+import { readApiError, STREAM_INTERRUPTED } from "../lib/ingestion-requests";
+import { api, apiFetch, adminRequest, describeError } from "../lib/admin-api";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCreateKbJob, getListKbJobsQueryKey } from "@workspace/api-client-react";
 import {
   ArrowLeft,
   Plus,
@@ -22,28 +25,6 @@ import {
   UploadCloud,
   X,
 } from "lucide-react";
-
-const BASE_URL = import.meta.env.BASE_URL ?? "/";
-const apiBase = (() => {
-  const base = BASE_URL.endsWith("/") ? BASE_URL.slice(0, -1) : BASE_URL;
-  return `${base}/api`;
-})();
-
-function api(path: string) {
-  return `${apiBase}${path}`;
-}
-
-const ADMIN_API_KEY = import.meta.env.VITE_ADMIN_API_KEY ?? "";
-
-function apiFetch(url: string, options?: RequestInit): Promise<Response> {
-  return fetch(url, {
-    ...options,
-    headers: {
-      ...(options?.headers as Record<string, string> | undefined),
-      ...(ADMIN_API_KEY ? { Authorization: `Bearer ${ADMIN_API_KEY}` } : {}),
-    },
-  });
-}
 
 interface KbStatus {
   websiteCrawler?: "html" | "javascript";
@@ -181,10 +162,10 @@ function SourceDetailPanel({
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [reingesting, setReingesting] = useState(false);
-  const [reingestProgress, setReingestProgress] = useState(0);
-  const [reingestDocStatuses, setReingestDocStatuses] = useState<Map<string, DocStatus>>(new Map());
-  const [reingestSummary, setReingestSummary] = useState<{ total: number; succeeded: number; failed: number } | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [reingestJobId, setReingestJobId] = useState<number | null>(null);
+  const [reingestError, setReingestError] = useState<string | null>(null);
+  const qc = useQueryClient();
+  const createJob = useCreateKbJob({ request: adminRequest });
   const LIMIT = 10;
 
   const loadData = useCallback(async () => {
@@ -223,115 +204,39 @@ function SourceDetailPanel({
     loadData();
   }, [loadData]);
 
-  useEffect(() => {
-    return () => { if (abortRef.current) abortRef.current.abort(); };
-  }, []);
-
   async function handleReingest() {
     if (reingesting) return;
-    if (!confirm(`Re-ingest all ${total} documents from this source? Each document will be re-fetched and re-processed. This may take several minutes.`)) return;
-
+    if (!confirm(`Queue a saved background job to re-ingest all ${total} documents from this source? Processing continues independently of this page.`)) return;
     setReingesting(true);
-    setReingestSummary(null);
-    setReingestProgress(0);
-    setReingestDocStatuses(new Map());
-
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-
-    let succeededCount = 0;
-    let failedCount = 0;
-    let totalCount = total;
-    let completed = false;
-
+    setReingestError(null);
+    setReingestJobId(null);
     try {
-      const res = await apiFetch(api(`/kb/sources/${source.id}/reingest`), {
-        method: "POST",
-        signal: ctrl.signal,
-      });
-
-      if (!res.ok) {
-        alert(await readApiError(res, "Re-ingest failed"));
-        setReingesting(false);
-        return;
+      // Collect every document URL across all pages so none are silently dropped.
+      const urls: string[] = [];
+      let expected = 0;
+      let p = 1;
+      let pages = 1;
+      do {
+        const res = await apiFetch(api(`/kb/sources/${source.id}/documents?page=${p}&limit=100`));
+        if (!res.ok) throw new Error(await readApiError(res, `Could not list source documents (page ${p})`));
+        const d = await res.json();
+        for (const doc of (d.data ?? []) as KbDocument[]) urls.push(doc.url);
+        expected = d.pagination?.total ?? urls.length;
+        pages = d.pagination?.totalPages ?? 1;
+        p++;
+      } while (p <= pages);
+      const unique = Array.from(new Set(urls));
+      if (unique.length === 0) throw new Error("This source has no documents to re-ingest.");
+      if (urls.length < expected) {
+        throw new Error(`Only ${urls.length} of ${expected} document URLs could be listed (the list changed while loading). Nothing was queued; try again.`);
       }
-
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          let evt: Record<string, unknown>;
-          try { evt = JSON.parse(line.slice(6)); } catch { continue; }
-
-          const evtType = evt.type as string;
-          const evtUrl = evt.url as string;
-
-          if (evt.totalUrls != null) totalCount = evt.totalUrls as number;
-
-          if (evtUrl && ["downloading", "extracting", "chunking", "embedding", "graphing"].includes(evtType)) {
-            setReingestDocStatuses((prev) => {
-              const next = new Map(prev);
-              next.set(evtUrl, { phase: evtType as DocPhase });
-              return next;
-            });
-          } else if (evtType === "done") {
-            succeededCount++;
-            setReingestDocStatuses((prev) => {
-              const next = new Map(prev);
-              next.set(evtUrl, { phase: "done", chunkCount: evt.chunkCount as number });
-              return next;
-            });
-            setReingestProgress((succeededCount + failedCount) / Math.max(totalCount, 1));
-          } else if (evtType === "failed") {
-            failedCount++;
-            setReingestDocStatuses((prev) => {
-              const next = new Map(prev);
-              next.set(evtUrl, { phase: "failed", message: evt.message as string });
-              return next;
-            });
-            setReingestProgress((succeededCount + failedCount) / Math.max(totalCount, 1));
-          } else if (evtType === "complete") {
-            completed = true;
-            setReingestSummary({ total: totalCount, succeeded: succeededCount, failed: failedCount });
-            setReingestProgress(1);
-            onIngestComplete();
-            loadData();
-          } else if (evtType === "error") {
-            throw new Error(String(evt.message ?? "Re-ingestion failed"));
-          }
-        }
-      }
-      if (!completed) throw new Error(STREAM_INTERRUPTED);
+      const job = await createJob.mutateAsync({ data: { kind: "ingestion", urls: unique, sourceId: source.id } });
+      setReingestJobId(job.id);
+      qc.invalidateQueries({ queryKey: getListKbJobsQueryKey() });
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      alert(err instanceof Error ? err.message : STREAM_INTERRUPTED);
-      onIngestComplete();
-      loadData();
+      setReingestError(describeError(err, "Could not queue re-ingestion"));
     } finally {
       setReingesting(false);
-      abortRef.current = null;
-    }
-  }
-
-  function reingestPhaseLabel(status: DocStatus): string {
-    switch (status.phase) {
-      case "queued": return "Queued";
-      case "downloading": return "Downloading…";
-      case "extracting": return "Extracting…";
-      case "chunking": return "Chunking…";
-      case "embedding": return "Embedding…";
-      case "graphing": return "Building graph…";
-      case "done": return `Done${status.chunkCount != null ? ` (${status.chunkCount} chunks)` : ""}`;
-      case "failed": return `Failed${status.message ? `: ${status.message}` : ""}`;
     }
   }
 
@@ -388,53 +293,23 @@ function SourceDetailPanel({
           className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 transition-colors"
         >
           {reingesting ? (
-            <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Re-ingesting…</>
+            <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Queuing…</>
           ) : (
             <><RefreshCw className="w-3.5 h-3.5" /> Re-ingest All</>
           )}
         </button>
       </div>
 
-      {reingesting && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Re-ingesting…</span>
-            <span>{Math.round(reingestProgress * 100)}%</span>
-          </div>
-          <div className="h-2 rounded-full bg-muted overflow-hidden">
-            <div
-              className="h-full rounded-full bg-primary transition-all duration-500"
-              style={{ width: `${Math.round(reingestProgress * 100)}%` }}
-            />
-          </div>
-          <div className="max-h-32 overflow-y-auto space-y-1">
-            {Array.from(reingestDocStatuses.entries()).map(([url, status]) => (
-              <div key={url} className="flex items-center gap-2 text-xs">
-                <span className="truncate flex-1 text-muted-foreground">{url.split("/").pop() || url}</span>
-                <span className={
-                  status.phase === "done" ? "text-green-600" :
-                  status.phase === "failed" ? "text-destructive" :
-                  "text-muted-foreground"
-                }>
-                  {reingestPhaseLabel(status)}
-                </span>
-              </div>
-            ))}
-          </div>
+      {reingestJobId != null && (
+        <div data-testid="text-reingest-queued" className="flex items-center gap-2 px-3 py-2 rounded-lg border text-sm bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 text-green-800 dark:text-green-300">
+          <CheckCircle className="w-4 h-4 shrink-0" />
+          Re-ingestion saved as job #{reingestJobId}. Processing continues in the background.
         </div>
       )}
-
-      {reingestSummary && !reingesting && (
-        <div className={`flex items-center gap-3 px-3 py-2 rounded-lg border text-sm ${
-          reingestSummary.failed > 0
-            ? "bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800"
-            : "bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800"
-        }`}>
-          <CheckCircle className={`w-4 h-4 shrink-0 ${reingestSummary.failed > 0 ? "text-yellow-600" : "text-green-600"}`} />
-          <span className={reingestSummary.failed > 0 ? "text-yellow-800 dark:text-yellow-300" : "text-green-800 dark:text-green-300"}>
-            Re-ingestion complete: {reingestSummary.succeeded} succeeded
-            {reingestSummary.failed > 0 ? `, ${reingestSummary.failed} failed` : ""} of {reingestSummary.total} documents.
-          </span>
+      {reingestError && (
+        <div data-testid="text-reingest-error" className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm bg-destructive/10 border border-destructive/20 text-destructive">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          {reingestError}
         </div>
       )}
 
@@ -766,15 +641,14 @@ function IngestTab({
   const [overallProgress, setOverallProgress] = useState(0);
   const [ingestSummary, setIngestSummary] = useState<{
     total: number;
-    succeeded: number;
+    jobId: number;
   } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const autoScannedRef = useRef(false);
   const [regraphing, setRegraphing] = useState(false);
-  const [regraphLines, setRegraphLines] = useState<string[]>([]);
-  const [regraphProgress, setRegraphProgress] = useState<{ processed: number; total: number } | null>(null);
-  const [regraphDone, setRegraphDone] = useState(false);
-  const regraphAbortRef = useRef<AbortController | null>(null);
+  const [regraphMsg, setRegraphMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const qc = useQueryClient();
+  const createJob = useCreateKbJob({ request: adminRequest });
 
   // Handle prefill from scan results (bypass auto-scan)
   useEffect(() => {
@@ -889,75 +763,17 @@ function IngestTab({
 
   async function handleRegraph() {
     if (regraphing) return;
-    if (!confirm("This will rebuild all entity relationships from every stored document. It may take several minutes. Continue?")) return;
-
+    if (!confirm("Queue a saved background job to rebuild all entity relationships from every stored document? Processing continues independently of this page.")) return;
     setRegraphing(true);
-    setRegraphLines([]);
-    setRegraphProgress(null);
-    setRegraphDone(false);
-
-    const ctrl = new AbortController();
-    regraphAbortRef.current = ctrl;
-    let completed = false;
-
+    setRegraphMsg(null);
     try {
-      const res = await apiFetch(api("/kb/regraph"), {
-        method: "POST",
-        signal: ctrl.signal,
-      });
-
-      if (!res.ok) {
-        setRegraphLines([`Error: ${await readApiError(res, "Re-graph failed")}`]);
-        setRegraphing(false);
-        return;
-      }
-
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          let evt: Record<string, unknown>;
-          try {
-            evt = JSON.parse(line.slice(6));
-          } catch {
-            continue;
-          }
-
-          const evtType = evt.type as string;
-          const msg = (evt.message as string) ?? evtType;
-
-          if (evt.total != null) {
-            setRegraphProgress({ processed: (evt.processed as number) ?? 0, total: evt.total as number });
-          }
-
-          setRegraphLines((prev) => [...prev.slice(-49), msg]);
-
-          if (evtType === "complete") {
-            completed = true;
-            setRegraphDone(true);
-            onIngestComplete();
-          } else if (evtType === "failed" || evtType === "error") {
-            throw new Error(msg);
-          }
-        }
-      }
-      if (!completed) throw new Error(STREAM_INTERRUPTED);
+      const job = await createJob.mutateAsync({ data: { kind: "graph" } });
+      setRegraphMsg({ ok: true, text: `Re-graph saved as job #${job.id}. Processing continues in the background.` });
+      qc.invalidateQueries({ queryKey: getListKbJobsQueryKey() });
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
-      setRegraphLines((prev) => [...prev, err instanceof Error ? err.message : STREAM_INTERRUPTED]);
-      onIngestComplete();
+      setRegraphMsg({ ok: false, text: describeError(err, "Could not queue re-graph") });
     } finally {
       setRegraphing(false);
-      regraphAbortRef.current = null;
     }
   }
 
@@ -990,73 +806,17 @@ function IngestTab({
     setScanError(null);
     setIngesting(true);
     setIngestSummary(null);
-    setOverallProgress(0);
-
-    const toIngest = Array.from(selected).map((idx) => resources[idx].url);
-    const total = toIngest.length;
-
-    const initStatuses = new Map<string, DocStatus>();
-    toIngest.forEach((u) => initStatuses.set(u, { phase: "queued" }));
-    setDocStatuses(new Map(initStatuses));
-
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-
-    let doneCount = 0;
-    let succeededCount = 0;
-
+    const toIngest = Array.from(new Set(Array.from(selected).map((idx) => resources[idx].url)));
     try {
-      await runIngestionBatches({
-        urls: toIngest,
-        sourceId: activeSourceId,
-        signal: ctrl.signal,
-        request: (body, signal) => apiFetch(api("/kb/ingest"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal,
-        }),
-        onEvent: (evt) => {
-          const evtType = evt.type;
-          const evtUrl = evt.url ?? "";
-
-          if (evtUrl && ["downloading", "extracting", "chunking", "embedding", "graphing"].includes(evtType)) {
-            setDocStatuses((prev) => {
-              const next = new Map(prev);
-              next.set(evtUrl, { phase: evtType as DocPhase });
-              return next;
-            });
-          } else if (evtType === "done") {
-            doneCount++;
-            succeededCount++;
-            setDocStatuses((prev) => {
-              const next = new Map(prev);
-              next.set(evtUrl, { phase: "done", chunkCount: evt.chunkCount as number });
-              return next;
-            });
-            setOverallProgress(doneCount / total);
-          } else if (evtType === "failed") {
-            doneCount++;
-            setDocStatuses((prev) => {
-              const next = new Map(prev);
-              next.set(evtUrl, { phase: "failed", message: evt.message as string });
-              return next;
-            });
-            setOverallProgress(doneCount / total);
-          }
-        },
+      const job = await createJob.mutateAsync({
+        data: { kind: "ingestion", urls: toIngest, ...(activeSourceId != null ? { sourceId: activeSourceId } : {}) },
       });
-      setIngestSummary({ total, succeeded: succeededCount });
-      setOverallProgress(1);
-      onIngestComplete();
+      setIngestSummary({ total: toIngest.length, jobId: job.id });
+      qc.invalidateQueries({ queryKey: getListKbJobsQueryKey() });
     } catch (err) {
-      setScanError(err instanceof Error && err.name === "AbortError"
-        ? "Stopped sending further batches. The current batch may still finish on the server. Refresh status and pending documents before retrying."
-        : err instanceof Error ? err.message : STREAM_INTERRUPTED);
-      onIngestComplete();
+      setScanError(describeError(err, "Could not confirm the saved job. It may already be queued; your selection is unchanged."));
     } finally {
       setIngesting(false);
-      abortRef.current = null;
     }
   }
 
@@ -1097,41 +857,17 @@ function IngestTab({
             className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-lg border border-border hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {regraphing ? (
-              <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Re-graphing…</>
+              <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Queuing…</>
             ) : (
               <><RefreshCw className="w-3.5 h-3.5" /> Re-graph All</>
             )}
           </button>
         </div>
 
-        {(regraphing || regraphLines.length > 0) && (
-          <div className="space-y-2">
-            {regraphProgress && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Documents processed</span>
-                  <span>{regraphProgress.processed} / {regraphProgress.total}</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-muted overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all duration-500"
-                    style={{ width: `${Math.round((regraphProgress.processed / regraphProgress.total) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            )}
-            <div className="bg-muted/40 rounded-lg p-3 max-h-40 overflow-y-auto space-y-0.5 font-mono text-xs text-muted-foreground">
-              {regraphLines.map((line, i) => (
-                <div key={i} className="truncate">{line}</div>
-              ))}
-              {regraphing && <div className="animate-pulse">▌</div>}
-            </div>
-            {regraphDone && (
-              <div className="flex items-center gap-2 text-xs text-green-700 dark:text-green-400">
-                <CheckCircle className="w-3.5 h-3.5" />
-                Re-graph complete — graph stats updated above.
-              </div>
-            )}
+        {regraphMsg && (
+          <div data-testid="text-regraph-status" className={`flex items-center gap-2 text-xs ${regraphMsg.ok ? "text-green-700 dark:text-green-400" : "text-destructive"}`}>
+            {regraphMsg.ok ? <CheckCircle className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+            {regraphMsg.text}
           </div>
         )}
       </div>
@@ -1318,42 +1054,18 @@ function IngestTab({
             </div>
           </div>
 
-          {ingesting && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>Ingesting…</span>
-                <span>{Math.round(overallProgress * 100)}%</span>
-              </div>
-              <div className="h-2 rounded-full bg-muted overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-500"
-                  style={{ width: `${Math.round(overallProgress * 100)}%` }}
-                />
-              </div>
-              <div className="max-h-40 overflow-y-auto space-y-1">
-                {Array.from(selected).map((idx) => {
-                  const resUrl = resources[idx].url;
-                  const status = docStatuses.get(resUrl);
-                  if (!status) return null;
-                  return (
-                    <div key={idx} className="flex items-center gap-2 text-xs">
-                      <span className="truncate flex-1 text-muted-foreground">
-                        {resources[idx].title || resUrl}
-                      </span>
-                      <span className={phaseColor(status)}>{phaseLabel(status)}</span>
-                    </div>
-                  );
-                })}
-              </div>
+          {ingestSummary && !ingesting && (
+            <div data-testid="text-ingest-queued" className="flex items-center gap-3 px-4 py-3 rounded-xl bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm">
+              <CheckCircle className="w-5 h-5 text-green-600 shrink-0" />
+              <span className="text-green-800 dark:text-green-300">
+                {ingestSummary.total} URL{ingestSummary.total !== 1 ? "s" : ""} saved as job #{ingestSummary.jobId}. Your selection and progress survive leaving or refreshing; processing resumes when the server is running.
+              </span>
             </div>
           )}
 
-          {ingestSummary && !ingesting && (
-            <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-sm">
-              <CheckCircle className="w-5 h-5 text-green-600 shrink-0" />
-              <span className="text-green-800 dark:text-green-300">
-                Ingestion complete: {ingestSummary.succeeded} of {ingestSummary.total} documents ingested.
-              </span>
+          {ingesting && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin" /> Saving job…
             </div>
           )}
 
@@ -1364,7 +1076,7 @@ function IngestTab({
               className="flex items-center gap-1.5 text-sm px-4 py-2 rounded-lg bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
             >
               <Download className="w-4 h-4" />
-              Ingest Selected ({selected.size})
+              Queue Ingestion ({selected.size})
             </button>
           )}
         </>
@@ -1586,7 +1298,12 @@ function UploadTab({ onIngestComplete }: { onIngestComplete: () => void }) {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="font-semibold text-foreground">Upload Files</h2>
+        <div>
+          <h2 className="font-semibold text-foreground">Upload Files</h2>
+          <p className="text-xs text-muted-foreground mt-0.5" data-testid="text-upload-not-recoverable">
+            Uploads stream live and are not saved background jobs. Keep this page open until they finish; refresh loses progress.
+          </p>
+        </div>
         <p className="text-xs text-muted-foreground">PDF, DOCX, TXT · max 20 MB · up to 10 files</p>
       </div>
 

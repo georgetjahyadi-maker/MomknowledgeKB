@@ -18,9 +18,13 @@ import type {
 
 import type {
   CreateConversationRequest,
+  CreateKbJobInput,
   ErrorResponse,
+  GetKbJobParams,
   HealthStatus,
   KbConversation,
+  KbJob,
+  KbJobDetail,
   KbMessageRequest,
   KbMessagesResponse,
   KbQueryRequest,
@@ -38,6 +42,439 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type Awaited<O> = O extends AwaitedInput<infer T> ? T : never;
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
+/**
+ * Requires the existing admin API key. Polling never starts or restarts a job.
+ * @summary List the latest saved ingestion and graph jobs
+ */
+export const getListKbJobsUrl = () => {
+  return `/api/kb/jobs`;
+};
+
+export const listKbJobs = async (options?: RequestInit): Promise<KbJob[]> => {
+  return customFetch<KbJob[]>(getListKbJobsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListKbJobsQueryKey = () => {
+  return [`/api/kb/jobs`] as const;
+};
+
+export const getListKbJobsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listKbJobs>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listKbJobs>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListKbJobsQueryKey();
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listKbJobs>>> = ({
+    signal,
+  }) => listKbJobs({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listKbJobs>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListKbJobsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listKbJobs>>
+>;
+export type ListKbJobsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary List the latest saved ingestion and graph jobs
+ */
+
+export function useListKbJobs<
+  TData = Awaited<ReturnType<typeof listKbJobs>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listKbJobs>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListKbJobsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Requires the existing admin API key. Persists the complete selection before
+returning 202. URL ingestion runs in batches of at most 10, independent of
+browser connections. Successful ingestion creates a separate graph job.
+Existing legacy streaming endpoints remain available.
+
+ * @summary Save a background ingestion or graph job
+ */
+export const getCreateKbJobUrl = () => {
+  return `/api/kb/jobs`;
+};
+
+export const createKbJob = async (
+  createKbJobInput: CreateKbJobInput,
+  options?: RequestInit,
+): Promise<KbJob> => {
+  return customFetch<KbJob>(getCreateKbJobUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createKbJobInput),
+  });
+};
+
+export const getCreateKbJobMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createKbJob>>,
+    TError,
+    { data: BodyType<CreateKbJobInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createKbJob>>,
+  TError,
+  { data: BodyType<CreateKbJobInput> },
+  TContext
+> => {
+  const mutationKey = ["createKbJob"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createKbJob>>,
+    { data: BodyType<CreateKbJobInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createKbJob(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateKbJobMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createKbJob>>
+>;
+export type CreateKbJobMutationBody = BodyType<CreateKbJobInput>;
+export type CreateKbJobMutationError = ErrorType<void>;
+
+/**
+ * @summary Save a background ingestion or graph job
+ */
+export const useCreateKbJob = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createKbJob>>,
+    TError,
+    { data: BodyType<CreateKbJobInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createKbJob>>,
+  TError,
+  { data: BodyType<CreateKbJobInput> },
+  TContext
+> => {
+  return useMutation(getCreateKbJobMutationOptions(options));
+};
+
+/**
+ * @summary Get a saved job and paginated URL or graph progress
+ */
+export const getGetKbJobUrl = (id: number, params?: GetKbJobParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/kb/jobs/${id}?${stringifiedParams}`
+    : `/api/kb/jobs/${id}`;
+};
+
+export const getKbJob = async (
+  id: number,
+  params?: GetKbJobParams,
+  options?: RequestInit,
+): Promise<KbJobDetail> => {
+  return customFetch<KbJobDetail>(getGetKbJobUrl(id, params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetKbJobQueryKey = (id: number, params?: GetKbJobParams) => {
+  return [`/api/kb/jobs/${id}`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetKbJobQueryOptions = <
+  TData = Awaited<ReturnType<typeof getKbJob>>,
+  TError = ErrorType<void>,
+>(
+  id: number,
+  params?: GetKbJobParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getKbJob>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetKbJobQueryKey(id, params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getKbJob>>> = ({
+    signal,
+  }) => getKbJob(id, params, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!id,
+    ...queryOptions,
+  } as UseQueryOptions<Awaited<ReturnType<typeof getKbJob>>, TError, TData> & {
+    queryKey: QueryKey;
+  };
+};
+
+export type GetKbJobQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getKbJob>>
+>;
+export type GetKbJobQueryError = ErrorType<void>;
+
+/**
+ * @summary Get a saved job and paginated URL or graph progress
+ */
+
+export function useGetKbJob<
+  TData = Awaited<ReturnType<typeof getKbJob>>,
+  TError = ErrorType<void>,
+>(
+  id: number,
+  params?: GetKbJobParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getKbJob>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetKbJobQueryOptions(id, params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Request safe cancellation, preserving completed items
+ */
+export const getCancelKbJobUrl = (id: number) => {
+  return `/api/kb/jobs/${id}/cancel`;
+};
+
+export const cancelKbJob = async (
+  id: number,
+  options?: RequestInit,
+): Promise<KbJob> => {
+  return customFetch<KbJob>(getCancelKbJobUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getCancelKbJobMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelKbJob>>,
+    TError,
+    { id: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof cancelKbJob>>,
+  TError,
+  { id: number },
+  TContext
+> => {
+  const mutationKey = ["cancelKbJob"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof cancelKbJob>>,
+    { id: number }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return cancelKbJob(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CancelKbJobMutationResult = NonNullable<
+  Awaited<ReturnType<typeof cancelKbJob>>
+>;
+
+export type CancelKbJobMutationError = ErrorType<void>;
+
+/**
+ * @summary Request safe cancellation, preserving completed items
+ */
+export const useCancelKbJob = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof cancelKbJob>>,
+    TError,
+    { id: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof cancelKbJob>>,
+  TError,
+  { id: number },
+  TContext
+> => {
+  return useMutation(getCancelKbJobMutationOptions(options));
+};
+
+/**
+ * @summary Resume failed or cancelled work without repeating completed items
+ */
+export const getResumeKbJobUrl = (id: number) => {
+  return `/api/kb/jobs/${id}/resume`;
+};
+
+export const resumeKbJob = async (
+  id: number,
+  options?: RequestInit,
+): Promise<KbJob> => {
+  return customFetch<KbJob>(getResumeKbJobUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getResumeKbJobMutationOptions = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof resumeKbJob>>,
+    TError,
+    { id: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof resumeKbJob>>,
+  TError,
+  { id: number },
+  TContext
+> => {
+  const mutationKey = ["resumeKbJob"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof resumeKbJob>>,
+    { id: number }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return resumeKbJob(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ResumeKbJobMutationResult = NonNullable<
+  Awaited<ReturnType<typeof resumeKbJob>>
+>;
+
+export type ResumeKbJobMutationError = ErrorType<void>;
+
+/**
+ * @summary Resume failed or cancelled work without repeating completed items
+ */
+export const useResumeKbJob = <
+  TError = ErrorType<void>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof resumeKbJob>>,
+    TError,
+    { id: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof resumeKbJob>>,
+  TError,
+  { id: number },
+  TContext
+> => {
+  return useMutation(getResumeKbJobMutationOptions(options));
+};
 
 /**
  * Returns server health status

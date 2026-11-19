@@ -6,3 +6,4 @@ export * from "./kb-conversations";
 export * from "./kb-source-urls";
 export * from "./kb-sources";
 export * from "./kb-scan-results";
+export * from "./kb-jobs";

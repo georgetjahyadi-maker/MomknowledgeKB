@@ -5,6 +5,7 @@ import {
   tryAcquireIngestionLock,
   releaseIngestionLock,
   assertIngestionLockHealthy,
+  withIngestionClient,
   type UploadedFile,
 } from "../ingestion/ingestion-service.js";
 import { adminAuth } from "../middleware/adminAuth.js";
@@ -99,10 +100,8 @@ router.post("/kb/uploads", adminAuth, (req: Request, res: Response, next: NextFu
   }));
 
   try {
-    await ingestUploadedFiles(uploadedFiles, (event) => {
-      assertIngestionLockHealthy(lockClient);
-      sendEvent(event);
-    });
+    await withIngestionClient(lockClient, () => assertIngestionLockHealthy(lockClient),
+      () => ingestUploadedFiles(uploadedFiles, sendEvent));
   } catch (err: unknown) {
     req.log?.error({ err }, "Upload ingestion failed");
     sendEvent({ type: "error", message: "Upload ingestion failed unexpectedly" });

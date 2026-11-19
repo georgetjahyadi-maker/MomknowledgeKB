@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import pg from "pg";
-import { db, pool } from "@workspace/db";
+import { db as defaultDb, pool as defaultPool } from "@workspace/db";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { drizzle } from "drizzle-orm/node-postgres";
 import {
   kbDocumentsTable,
   kbChunksTable,
@@ -19,6 +21,40 @@ import { generateEmbedding } from "./embedder.js";
 import { extractEntities } from "./entity-extractor.js";
 import mammoth from "mammoth";
 import { logger } from "../lib/logger.js";
+
+// A durable worker uses its lock-owning connection for EVERY content write.
+// After that connection is lost, an old worker cannot write via another pool
+// connection while a replacement worker has acquired the advisory lock.
+const ingestionScope = new AsyncLocalStorage<{ db: typeof defaultDb; client: pg.PoolClient; check: () => void }>();
+const pool = new Proxy(defaultPool, {
+  get(target, property) {
+    const scope = ingestionScope.getStore();
+    if (scope && property === "query") {
+      scope.check();
+      return scope.client.query.bind(scope.client);
+    }
+    return Reflect.get(target, property);
+  },
+});
+const db = new Proxy(defaultDb, {
+  get(target, property) {
+    const scope = ingestionScope.getStore();
+    scope?.check();
+    return Reflect.get(scope?.db ?? target, property);
+  },
+});
+
+export function withIngestionClient<T>(
+  client: pg.PoolClient,
+  check: () => void,
+  work: () => Promise<T>,
+): Promise<T> {
+  return ingestionScope.run({
+    db: drizzle(client) as unknown as typeof defaultDb,
+    client,
+    check,
+  }, work);
+}
 
 export type IngestionEventType =
   | "start"
@@ -523,10 +559,11 @@ export async function runRegraph(onEvent: (event: RegraphEvent) => void): Promis
   }
 }
 
-async function ingestSingleUrl(
+export async function ingestSingleUrl(
   url: string,
   onEvent: (event: IngestionEvent) => void,
-  sourceId?: number | null
+  sourceId?: number | null,
+  buildGraph = true,
 ): Promise<boolean> {
   try {
     onEvent({ type: "downloading", url });
@@ -568,16 +605,19 @@ async function ingestSingleUrl(
       onEvent({ type: "embedding", url });
       const chunkCount = await storeChunksAndEmbeddings(docId, url, text);
 
-      onEvent({ type: "graphing", url });
-      await storeEntityGraphForDoc(docId);
+      if (buildGraph) {
+        onEvent({ type: "graphing", url });
+        await storeEntityGraphForDoc(docId);
+      }
 
       onEvent({ type: "done", url, docId, chunkCount });
       return true;
     } else {
       const parsedUrl = new URL(url);
-      const result = await crawlPage(url, parsedUrl.hostname);
+      let crawlFailure = "Failed to fetch page";
+      const result = await crawlPage(url, parsedUrl.hostname, undefined, message => { crawlFailure = message; });
       if (!result) {
-        onEvent({ type: "failed", url, message: "Failed to fetch page" });
+        onEvent({ type: "failed", url, message: crawlFailure });
         return false;
       }
 
@@ -592,8 +632,10 @@ async function ingestSingleUrl(
       onEvent({ type: "embedding", url });
       const chunkCount = await storeChunksAndEmbeddings(docId, url, result.page.content);
 
-      onEvent({ type: "graphing", url });
-      await storeEntityGraphForDoc(docId);
+      if (buildGraph) {
+        onEvent({ type: "graphing", url });
+        await storeEntityGraphForDoc(docId);
+      }
 
       onEvent({ type: "done", url, docId, chunkCount });
       return true;

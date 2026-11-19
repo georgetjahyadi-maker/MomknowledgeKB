@@ -5,9 +5,8 @@ import {
   kbChunksTable,
   kbGraphNodesTable,
   kbGraphEdgesTable,
-  kbIngestionRunsTable,
 } from "@workspace/db";
-import { sql, max, desc, eq } from "drizzle-orm";
+import { sql, max } from "drizzle-orm";
 import { isIngestionRunning } from "../ingestion/ingestion-service.js";
 
 const router: IRouter = Router();
@@ -15,7 +14,7 @@ const router: IRouter = Router();
 router.get("/kb/status", async (req, res) => {
   try {
     const [docResult] = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({ count: sql<number>`count(*)::int`, lastCrawledAt: max(kbDocumentsTable.lastCrawledAt) })
       .from(kbDocumentsTable);
 
     const [chunkResult] = await db
@@ -29,16 +28,6 @@ router.get("/kb/status", async (req, res) => {
     const [edgeResult] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(kbGraphEdgesTable);
-
-    const [lastRun] = await db
-      .select({
-        completedAt: kbIngestionRunsTable.completedAt,
-        status: kbIngestionRunsTable.status,
-      })
-      .from(kbIngestionRunsTable)
-      .where(eq(kbIngestionRunsTable.status, "completed"))
-      .orderBy(desc(kbIngestionRunsTable.completedAt))
-      .limit(1);
 
     // Run records can survive a crashed process; the database lock is authoritative.
     const running = await isIngestionRunning();
@@ -57,7 +46,7 @@ router.get("/kb/status", async (req, res) => {
       chunkCount: chunkResult.count,
       graphNodeCount: nodeResult.count,
       graphEdgeCount: edgeResult.count,
-      lastIngestedAt: lastRun?.completedAt ?? null,
+      lastIngestedAt: docResult.lastCrawledAt ?? null,
       status,
       websiteCrawler: "javascript",
     });
