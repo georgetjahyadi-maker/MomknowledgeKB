@@ -18,6 +18,8 @@ export function rateLimiter(maxRequests: number, windowMs: number) {
     const timestamps = (windows.get(key) ?? []).filter((t) => t > cutoff);
 
     if (timestamps.length >= maxRequests) {
+      const retryAfter = Math.max(1, Math.ceil((timestamps[0] + windowMs - now) / 1000));
+      res.setHeader("Retry-After", retryAfter);
       res.status(429).json({
         error: "Too many requests — please slow down and try again shortly",
       });

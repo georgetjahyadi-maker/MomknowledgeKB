@@ -5,6 +5,15 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface KbScanInput {
+  url: string;
+  /**
+   * @minimum 0
+   * @maximum 10
+   */
+  depth?: number;
+}
+
 export interface HealthStatus {
   status: string;
 }
@@ -105,11 +114,7 @@ export interface ErrorResponse {
   error: string;
 }
 
-export type ScanKbUrlBody = {
-  url: string;
-  /**
-   * @minimum 0
-   * @maximum 10
-   */
-  depth?: number;
-};
+/**
+ * Request rate, queue capacity, queue wait, or upstream AI rate limit exceeded. Retry after the indicated delay using the same conversation.
+ */
+export type KbThrottledResponse = ErrorResponse;

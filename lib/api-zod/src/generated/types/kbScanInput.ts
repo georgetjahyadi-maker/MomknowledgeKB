@@ -6,11 +6,11 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type ScanKbUrlBody = {
+export interface KbScanInput {
   url: string;
   /**
    * @minimum 0
    * @maximum 10
    */
   depth?: number;
-};
+}

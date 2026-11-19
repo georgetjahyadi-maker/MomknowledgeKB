@@ -99,7 +99,7 @@ const anthropicAdapter: AnswerModelAdapter = {
           },
         ],
       },
-      { timeout: 60_000 },
+      { timeout: 60_000, maxRetries: 0 },
     );
     const textBlock = response.content.find((block) => block.type === "text");
     if (!textBlock || textBlock.type !== "text") {
@@ -124,7 +124,7 @@ const anthropicAdapter: AnswerModelAdapter = {
         ],
         stream: true,
       },
-      { timeout: 60_000 },
+      { timeout: 60_000, maxRetries: 0 },
     );
 
     for await (const event of stream) {

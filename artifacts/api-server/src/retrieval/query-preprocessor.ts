@@ -19,19 +19,12 @@ export async function preprocessQuery(
   timeoutMs = 5000
 ): Promise<PreprocessResult | null> {
   try {
-    const apiCall = anthropic.messages.create({
+    const response = await anthropic.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 150,
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: query }],
-    });
-
-    const timeout = new Promise<null>((resolve) =>
-      setTimeout(() => resolve(null), timeoutMs)
-    );
-    const response = await Promise.race([apiCall, timeout]);
-
-    if (response === null) return null;
+    }, { timeout: timeoutMs, maxRetries: 0 });
 
     const text =
       response.content[0]?.type === "text" ? response.content[0].text.trim() : "";

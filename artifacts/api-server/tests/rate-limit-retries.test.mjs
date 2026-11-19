@@ -18,7 +18,8 @@ const outfile = path.join(directory, "route.mjs");
 await build({
   stdin: {
     contents: await readFile(routeUrl, "utf8") +
-      "\nexport { streamWithRetry, getRetryAfterMs, isRateLimitError, llmQueue, HISTORY_FETCH_LIMIT };",
+      '\nexport { runKbRequest, streamWithRetry, getRetryAfterMs, isRateLimitError, HISTORY_FETCH_LIMIT };' +
+      '\nexport { kbRequestQueue as llmQueue } from "../lib/kb-request-queue.js";',
     resolveDir: path.dirname(fileURLToPath(routeUrl)),
     loader: "ts",
   },
@@ -169,7 +170,8 @@ test("50 simultaneous live-chat requests never exceed three active streams", asy
   };
   await Promise.all(Array.from({ length: 50 }, async (_, i) => {
     const deltas = [];
-    await route.streamWithRetry(`question ${i}`, chunks, [], "claude-haiku-4-5", d => deltas.push(d));
+    await route.runKbRequest(() =>
+      route.streamWithRetry(`question ${i}`, chunks, [], "claude-haiku-4-5", d => deltas.push(d)));
     assert.deepEqual(deltas, [`question ${i}`]);
   }));
   assert.equal(peak, 3);

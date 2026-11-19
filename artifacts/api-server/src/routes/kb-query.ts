@@ -7,6 +7,11 @@ import {
   createQueryResponse,
 } from "../retrieval/answerability-helpers.js";
 import { adminAuth } from "../middleware/adminAuth.js";
+import {
+  isKbRateLimitError,
+  kbRetryAfterSeconds,
+  runKbRequest,
+} from "../lib/kb-request-queue.js";
 
 const router: IRouter = Router();
 
@@ -23,27 +28,41 @@ router.post("/kb/query", adminAuth, async (req, res) => {
   }
 
   const { question, model = DEFAULT_MODEL } = parsed.data;
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  res.once("close", onClose);
 
   try {
-    const { chunks } = await retrieve(question);
+    await runKbRequest(async () => {
+      const { chunks } = await retrieve(question);
+      controller.signal.throwIfAborted();
 
-    if (chunks.length === 0) {
-      res.json(createNoMatchQueryResponse(0));
-      return;
-    }
+      if (chunks.length === 0) {
+        res.json(createNoMatchQueryResponse(0));
+        return;
+      }
 
-    // As in live chat, the answer model checks sufficiency while generating
-    // grounded text. Avoid a separate classifier call for every KB query.
-    const { answer, sources } = await synthesizeAnswer(question, chunks, [], model);
-    if (answer.trim() === NO_MATCH_ANSWER) {
-      res.json(createNoMatchQueryResponse(chunks.length));
-      return;
-    }
+      // The answer model assesses evidence without a separate classifier call.
+      const { answer, sources } = await synthesizeAnswer(question, chunks, [], model);
+      controller.signal.throwIfAborted();
+      if (answer.trim() === NO_MATCH_ANSWER) {
+        res.json(createNoMatchQueryResponse(chunks.length));
+        return;
+      }
 
-    res.json(createQueryResponse(answer, sources, chunks.length));
+      res.json(createQueryResponse(answer, sources, chunks.length));
+    }, controller.signal);
   } catch (err) {
+    if (controller.signal.aborted) return;
     req.log.error({ err }, "Query failed");
-    res.status(500).json({ error: "Failed to process query" });
+    if (isKbRateLimitError(err)) {
+      res.setHeader("Retry-After", kbRetryAfterSeconds(err));
+      res.status(429).json({ error: "The knowledge base is busy. Please try again shortly." });
+    } else {
+      res.status(500).json({ error: "Failed to process query" });
+    }
+  } finally {
+    res.off("close", onClose);
   }
 });
 

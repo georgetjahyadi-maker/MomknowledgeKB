@@ -60,17 +60,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [url]
-              properties:
-                url:
-                  type: string
-                  format: uri
-                depth:
-                  type: integer
-                  minimum: 0
-                  maximum: 10
-                  default: 2
+              $ref: "#/components/schemas/KbScanInput"
       responses:
         "200":
           description: |
@@ -92,7 +82,12 @@ paths:
       operationId: queryKb
       tags: [kb]
       summary: Query the knowledge base
-      description: Retrieves relevant passages and synthesises a grounded answer using the LLM
+      description: |
+        Retrieves relevant passages and synthesises a grounded answer using the LLM.
+        Shares a per-process queue with live chat: 100 accepted requests including
+        3 executing requests. Waiting requests expire after 120 seconds.
+        Queue saturation, queue timeout, and upstream rate limits return HTTP 429
+        with Retry-After. Other technical failures return HTTP 500.
       requestBody:
         required: true
         content:
@@ -108,6 +103,14 @@ paths:
                 $ref: "#/components/schemas/KbQueryResponse"
         "400":
           description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/KbThrottled"
+        "500":
+          description: A technical failure other than throttling
           content:
             application/json:
               schema:
@@ -132,6 +135,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/KbConversation"
+        "429":
+          $ref: "#/components/responses/KbThrottled"
 
   /kb/conversations/{id}/messages:
     get:
@@ -161,7 +166,15 @@ paths:
       operationId: sendConversationMessage
       tags: [kb]
       summary: Send a message and receive a streamed SSE response
-      description: Sends a user message and streams the assistant reply via Server-Sent Events. Each SSE event is JSON with type "delta" (partial text), "done" (final answer + sources), or "error".
+      description: |
+        Sends a user message and streams the assistant reply via Server-Sent Events.
+        Live chat and the KB query API share a per-process queue of 100 requests
+        including 3 executing requests. Waiting requests expire after 120 seconds.
+        Each SSE event is JSON with type "queued", "delta", "retrieval_done", "done", or "error".
+        Before streaming starts, throttling returns HTTP 429 with Retry-After.
+        After streaming starts, throttling uses an error event with status 429
+        and retryAfterSeconds; the HTTP status remains 200. SSE comments keep
+        the connection alive. Errors do not delete the conversation or history.
       parameters:
         - name: id
           in: path
@@ -187,9 +200,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/KbThrottled"
 
 components:
+  responses:
+    KbThrottled:
+      description: Request rate, queue capacity, queue wait, or upstream AI rate limit exceeded. Retry after the indicated delay using the same conversation.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again.
+          schema:
+            type: integer
+            minimum: 0
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    KbScanInput:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          format: uri
+        depth:
+          type: integer
+          minimum: 0
+          maximum: 10
+          default: 2
+
     HealthStatus:
       type: object
       properties:

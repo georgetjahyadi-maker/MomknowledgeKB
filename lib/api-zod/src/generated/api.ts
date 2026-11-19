@@ -58,7 +58,12 @@ export const ScanKbUrlBody = zod.object({
 });
 
 /**
- * Retrieves relevant passages and synthesises a grounded answer using the LLM
+ * Retrieves relevant passages and synthesises a grounded answer using the LLM.
+Shares a per-process queue with live chat: 100 accepted requests including
+3 executing requests. Waiting requests expire after 120 seconds.
+Queue saturation, queue timeout, and upstream rate limits return HTTP 429
+with Retry-After. Other technical failures return HTTP 500.
+
  * @summary Query the knowledge base
  */
 export const queryKbBodyQuestionMax = 2000;
@@ -110,7 +115,15 @@ export const GetConversationMessagesResponse = zod.object({
 });
 
 /**
- * Sends a user message and streams the assistant reply via Server-Sent Events. Each SSE event is JSON with type "delta" (partial text), "done" (final answer + sources), or "error".
+ * Sends a user message and streams the assistant reply via Server-Sent Events.
+Live chat and the KB query API share a per-process queue of 100 requests
+including 3 executing requests. Waiting requests expire after 120 seconds.
+Each SSE event is JSON with type "queued", "delta", "retrieval_done", "done", or "error".
+Before streaming starts, throttling returns HTTP 429 with Retry-After.
+After streaming starts, throttling uses an error event with status 429
+and retryAfterSeconds; the HTTP status remains 200. SSE comments keep
+the connection alive. Errors do not delete the conversation or history.
+
  * @summary Send a message and receive a streamed SSE response
  */
 export const SendConversationMessageParams = zod.object({

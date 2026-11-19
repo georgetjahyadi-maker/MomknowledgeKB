@@ -5,6 +5,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { EventEmitter } from "node:events";
 import { synthesizeAnswer } from "../src/retrieval/synthesizer.ts";
 import { NO_MATCH_ANSWER } from "../src/retrieval/answerability-helpers.ts";
 
@@ -92,12 +93,14 @@ async function invoke({
       });
     },
   };
-  const response = {
+  const response = Object.assign(new EventEmitter(), {
     code: 200,
     body: undefined,
     status(code) { this.code = code; return this; },
+    headers: {},
+    setHeader(name, value) { this.headers[name.toLowerCase()] = value; },
     json(value) { this.body = value; },
-  };
+  });
   try {
     await handler({ body, log: { error: (...args) => calls.errors.push(args) } }, response);
     return { response, calls };
@@ -163,8 +166,13 @@ test("provider failures remain technical errors, never false no-match responses"
   for (const status of [429, 503]) {
     const error = Object.assign(new Error("Provider unavailable"), { status });
     const { response, calls } = await invoke({ error });
-    assert.equal(response.code, 500);
-    assert.deepEqual(response.body, { error: "Failed to process query" });
+    assert.equal(response.code, status === 429 ? 429 : 500);
+    assert.deepEqual(response.body, {
+      error: status === 429
+        ? "The knowledge base is busy. Please try again shortly."
+        : "Failed to process query",
+    });
+    if (status === 429) assert.equal(response.headers["retry-after"], 15);
     assert.equal(calls.model.length, 1);
     assert.equal(calls.errors[0][0].err, error);
   }

@@ -25,8 +25,9 @@ import type {
   KbMessagesResponse,
   KbQueryRequest,
   KbQueryResponse,
+  KbScanInput,
   KbStatus,
-  ScanKbUrlBody,
+  KbThrottledResponse,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -205,14 +206,14 @@ export const getScanKbUrlUrl = () => {
 };
 
 export const scanKbUrl = async (
-  scanKbUrlBody: ScanKbUrlBody,
+  kbScanInput: KbScanInput,
   options?: RequestInit,
 ): Promise<string> => {
   return customFetch<string>(getScanKbUrlUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...options?.headers },
-    body: JSON.stringify(scanKbUrlBody),
+    body: JSON.stringify(kbScanInput),
   });
 };
 
@@ -223,14 +224,14 @@ export const getScanKbUrlMutationOptions = <
   mutation?: UseMutationOptions<
     Awaited<ReturnType<typeof scanKbUrl>>,
     TError,
-    { data: BodyType<ScanKbUrlBody> },
+    { data: BodyType<KbScanInput> },
     TContext
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseMutationOptions<
   Awaited<ReturnType<typeof scanKbUrl>>,
   TError,
-  { data: BodyType<ScanKbUrlBody> },
+  { data: BodyType<KbScanInput> },
   TContext
 > => {
   const mutationKey = ["scanKbUrl"];
@@ -244,7 +245,7 @@ export const getScanKbUrlMutationOptions = <
 
   const mutationFn: MutationFunction<
     Awaited<ReturnType<typeof scanKbUrl>>,
-    { data: BodyType<ScanKbUrlBody> }
+    { data: BodyType<KbScanInput> }
   > = (props) => {
     const { data } = props ?? {};
 
@@ -257,7 +258,7 @@ export const getScanKbUrlMutationOptions = <
 export type ScanKbUrlMutationResult = NonNullable<
   Awaited<ReturnType<typeof scanKbUrl>>
 >;
-export type ScanKbUrlMutationBody = BodyType<ScanKbUrlBody>;
+export type ScanKbUrlMutationBody = BodyType<KbScanInput>;
 export type ScanKbUrlMutationError = ErrorType<void>;
 
 /**
@@ -270,21 +271,26 @@ export const useScanKbUrl = <
   mutation?: UseMutationOptions<
     Awaited<ReturnType<typeof scanKbUrl>>,
     TError,
-    { data: BodyType<ScanKbUrlBody> },
+    { data: BodyType<KbScanInput> },
     TContext
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseMutationResult<
   Awaited<ReturnType<typeof scanKbUrl>>,
   TError,
-  { data: BodyType<ScanKbUrlBody> },
+  { data: BodyType<KbScanInput> },
   TContext
 > => {
   return useMutation(getScanKbUrlMutationOptions(options));
 };
 
 /**
- * Retrieves relevant passages and synthesises a grounded answer using the LLM
+ * Retrieves relevant passages and synthesises a grounded answer using the LLM.
+Shares a per-process queue with live chat: 100 accepted requests including
+3 executing requests. Waiting requests expire after 120 seconds.
+Queue saturation, queue timeout, and upstream rate limits return HTTP 429
+with Retry-After. Other technical failures return HTTP 500.
+
  * @summary Query the knowledge base
  */
 export const getQueryKbUrl = () => {
@@ -304,7 +310,7 @@ export const queryKb = async (
 };
 
 export const getQueryKbMutationOptions = <
-  TError = ErrorType<ErrorResponse>,
+  TError = ErrorType<ErrorResponse | KbThrottledResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -345,13 +351,15 @@ export type QueryKbMutationResult = NonNullable<
   Awaited<ReturnType<typeof queryKb>>
 >;
 export type QueryKbMutationBody = BodyType<KbQueryRequest>;
-export type QueryKbMutationError = ErrorType<ErrorResponse>;
+export type QueryKbMutationError = ErrorType<
+  ErrorResponse | KbThrottledResponse
+>;
 
 /**
  * @summary Query the knowledge base
  */
 export const useQueryKb = <
-  TError = ErrorType<ErrorResponse>,
+  TError = ErrorType<ErrorResponse | KbThrottledResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -391,7 +399,7 @@ export const createConversation = async (
 };
 
 export const getCreateConversationMutationOptions = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<KbThrottledResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -433,13 +441,13 @@ export type CreateConversationMutationResult = NonNullable<
 >;
 export type CreateConversationMutationBody =
   BodyType<CreateConversationRequest>;
-export type CreateConversationMutationError = ErrorType<unknown>;
+export type CreateConversationMutationError = ErrorType<KbThrottledResponse>;
 
 /**
  * @summary Create a new conversation session
  */
 export const useCreateConversation = <
-  TError = ErrorType<unknown>,
+  TError = ErrorType<KbThrottledResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -548,7 +556,15 @@ export function useGetConversationMessages<
 }
 
 /**
- * Sends a user message and streams the assistant reply via Server-Sent Events. Each SSE event is JSON with type "delta" (partial text), "done" (final answer + sources), or "error".
+ * Sends a user message and streams the assistant reply via Server-Sent Events.
+Live chat and the KB query API share a per-process queue of 100 requests
+including 3 executing requests. Waiting requests expire after 120 seconds.
+Each SSE event is JSON with type "queued", "delta", "retrieval_done", "done", or "error".
+Before streaming starts, throttling returns HTTP 429 with Retry-After.
+After streaming starts, throttling uses an error event with status 429
+and retryAfterSeconds; the HTTP status remains 200. SSE comments keep
+the connection alive. Errors do not delete the conversation or history.
+
  * @summary Send a message and receive a streamed SSE response
  */
 export const getSendConversationMessageUrl = (id: string) => {
@@ -569,7 +585,7 @@ export const sendConversationMessage = async (
 };
 
 export const getSendConversationMessageMutationOptions = <
-  TError = ErrorType<ErrorResponse>,
+  TError = ErrorType<ErrorResponse | KbThrottledResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<
@@ -610,13 +626,15 @@ export type SendConversationMessageMutationResult = NonNullable<
   Awaited<ReturnType<typeof sendConversationMessage>>
 >;
 export type SendConversationMessageMutationBody = BodyType<KbMessageRequest>;
-export type SendConversationMessageMutationError = ErrorType<ErrorResponse>;
+export type SendConversationMessageMutationError = ErrorType<
+  ErrorResponse | KbThrottledResponse
+>;
 
 /**
  * @summary Send a message and receive a streamed SSE response
  */
 export const useSendConversationMessage = <
-  TError = ErrorType<ErrorResponse>,
+  TError = ErrorType<ErrorResponse | KbThrottledResponse>,
   TContext = unknown,
 >(options?: {
   mutation?: UseMutationOptions<

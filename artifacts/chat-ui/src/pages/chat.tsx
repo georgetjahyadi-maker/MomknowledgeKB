@@ -22,6 +22,7 @@ import {
 
 const BASE_URL = import.meta.env.BASE_URL ?? "/";
 const TECHNICAL_ERROR_MESSAGE = "Sorry, I could not process you request due to technical error.";
+const BUSY_MESSAGE = "The knowledge base is busy. Please wait a moment and send your question again. Your chat has been kept.";
 
 type Model = "claude-sonnet-4-6" | "claude-haiku-4-5";
 
@@ -497,7 +498,9 @@ export default function ChatPage() {
           signal: ctrl.signal,
         });
 
-        if (!res.ok) throw new Error(`Server error ${res.status}`);
+        if (!res.ok) {
+          throw Object.assign(new Error(`Server error ${res.status}`), { status: res.status });
+        }
 
         const reader = res.body!.getReader();
         const decoder = new TextDecoder();
@@ -550,7 +553,7 @@ export default function ChatPage() {
                 )
               );
             } else if (evt.type === "error") {
-              streamError = TECHNICAL_ERROR_MESSAGE;
+              streamError = evt.status === 429 ? BUSY_MESSAGE : TECHNICAL_ERROR_MESSAGE;
               break outer;
             }
           }
@@ -580,7 +583,13 @@ export default function ChatPage() {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
-              ? { ...m, streaming: false, content: TECHNICAL_ERROR_MESSAGE, perfStats: undefined }
+              ? {
+                  ...m,
+                  streaming: false,
+                  content: typeof err === "object" && err !== null &&
+                    "status" in err && err.status === 429 ? BUSY_MESSAGE : TECHNICAL_ERROR_MESSAGE,
+                  perfStats: undefined,
+                }
               : m
           )
         );
