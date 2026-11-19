@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
-import { setTimeout as delay } from "node:timers/promises";
+import PQueue from "p-queue";
 import { db } from "@workspace/db";
 import {
   kbConversationsTable,
@@ -29,14 +29,11 @@ import {
   type SupportedModel,
 } from "../retrieval/synthesizer.js";
 import { rateLimiter } from "../middleware/rateLimiter.js";
-import {
-  isKbRateLimitError,
-  kbRetryAfterSeconds,
-  runKbRequest,
-} from "../lib/kb-request-queue.js";
 
 const router: IRouter = Router();
 
+// Per-process live-chat protection, not a deployment-wide provider quota.
+const llmQueue = new PQueue({ concurrency: 3 });
 const MAX_RATE_LIMIT_RETRIES = 4;
 const BASE_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -82,22 +79,22 @@ async function streamWithRetry(
   history: ConversationTurn[],
   model: SupportedModel,
   onDelta: (delta: string) => void,
-  signal?: AbortSignal,
 ): Promise<void> {
   for (let attempt = 0; attempt < MAX_RATE_LIMIT_RETRIES; attempt++) {
-    signal?.throwIfAborted();
     let receivedDelta = false;
     try {
-      for await (const delta of synthesizeAnswerStream(
-        message,
-        supportingChunks,
-        history,
-        model,
-      )) {
-        // Restarting after any text would corrupt the guard and duplicate output.
-        if (delta.length > 0) receivedDelta = true;
-        onDelta(delta);
-      }
+      await llmQueue.add(async () => {
+        for await (const delta of synthesizeAnswerStream(
+          message,
+          supportingChunks,
+          history,
+          model,
+        )) {
+          // Restarting after any text would corrupt the guard and duplicate output.
+          if (delta.length > 0) receivedDelta = true;
+          onDelta(delta);
+        }
+      });
       return;
     } catch (err) {
       if (
@@ -107,8 +104,10 @@ async function streamWithRetry(
       ) {
         throw err;
       }
-      // Keep the shared request slot while backing off, limiting retry pressure.
-      await delay(getRetryAfterMs(err, attempt), undefined, { signal });
+      // Back off outside the queue so this request does not occupy a stream slot.
+      await new Promise((resolve) =>
+        setTimeout(resolve, getRetryAfterMs(err, attempt)),
+      );
     }
   }
 }
@@ -160,10 +159,9 @@ router.get("/kb/conversations/:id/messages", async (req, res) => {
 
 router.post(
   "/kb/conversations/:id/messages",
-  rateLimiter(100, 60_000),
+  rateLimiter(30, 60_000),
   async (req, res) => {
-    const rawId = req.params.id;
-    const id = Array.isArray(rawId) ? rawId[0] : rawId;
+    const { id } = req.params;
 
     const parsed = MessageBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -173,71 +171,52 @@ router.post(
       return;
     }
 
-    const controller = new AbortController();
-    const onClose = () => controller.abort();
-    res.once("close", onClose);
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const conversation = await db
+      .select({ id: kbConversationsTable.id })
+      .from(kbConversationsTable)
+      .where(eq(kbConversationsTable.id, id))
+      .limit(1);
+
+    if (conversation.length === 0) {
+      res.status(404).json({ error: "Conversation not found" });
+      return;
+    }
+
+    const { message, model = DEFAULT_MODEL } = parsed.data;
+
+    await db.insert(kbMessagesTable).values({
+      conversationId: id,
+      role: "user",
+      content: message,
+    });
+
+    const recentMessages = await db
+      .select()
+      .from(kbMessagesTable)
+      .where(eq(kbMessagesTable.conversationId, id))
+      .orderBy(desc(kbMessagesTable.createdAt))
+      .limit(HISTORY_FETCH_LIMIT);
+
+    const history: ConversationTurn[] = recentMessages
+      .reverse()
+      .slice(0, -1)
+      .map((m) => ({
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      }));
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+
     const sendEvent = (data: Record<string, unknown>) => {
-      if (!res.destroyed && !res.writableEnded) {
-        res.write(`data: ${JSON.stringify(data)}\n\n`);
-      }
-    };
-    const startStream = () => {
-      if (res.headersSent) return;
-      res.setHeader("Content-Type", "text/event-stream");
-      res.setHeader("Cache-Control", "no-cache");
-      res.setHeader("Connection", "keep-alive");
-      res.setHeader("X-Accel-Buffering", "no");
-      res.flushHeaders();
-      heartbeat = setInterval(() => {
-        if (!res.destroyed && !res.writableEnded) res.write(": keep-alive\n\n");
-      }, 15_000);
-      heartbeat.unref();
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
     };
 
     try {
-      // Cheap existence check before opening a stream or accepting queued work.
-      const conversation = await db
-        .select({ id: kbConversationsTable.id })
-        .from(kbConversationsTable)
-        .where(eq(kbConversationsTable.id, id))
-        .limit(1);
-
-      controller.signal.throwIfAborted();
-      if (conversation.length === 0) {
-        res.status(404).json({ error: "Conversation not found" });
-        return;
-      }
-
-      await runKbRequest(async () => {
-        controller.signal.throwIfAborted();
-        const { message, model = DEFAULT_MODEL } = parsed.data;
-
-        await db.insert(kbMessagesTable).values({
-          conversationId: id,
-          role: "user",
-          content: message,
-        });
-
-        const recentMessages = await db
-          .select()
-          .from(kbMessagesTable)
-          .where(eq(kbMessagesTable.conversationId, id))
-          .orderBy(desc(kbMessagesTable.createdAt))
-          .limit(HISTORY_FETCH_LIMIT);
-
-        const history: ConversationTurn[] = recentMessages
-          .reverse()
-          .slice(0, -1)
-          .map((m) => ({
-            role: m.role as "user" | "assistant",
-            content: m.content,
-          }));
-
-        startStream();
-
       const { chunks, stats } = await retrieve(message);
-      controller.signal.throwIfAborted();
 
       if (chunks.length === 0) {
         const noContextAnswer = NO_MATCH_ANSWER;
@@ -285,14 +264,9 @@ router.post(
         supportingChunks,
         history,
         model as SupportedModel,
-        (delta) => {
-          controller.signal.throwIfAborted();
-          streamGuard.push(delta);
-        },
-        controller.signal,
+        (delta) => streamGuard.push(delta),
       );
 
-      controller.signal.throwIfAborted();
       const guardedAnswer = streamGuard.finish();
       const fullAnswer = guardedAnswer.answer;
       const llmMs = Math.round(performance.now() - llmStart);
@@ -330,31 +304,10 @@ router.post(
         },
       });
       res.end();
-      }, controller.signal, () => {
-        startStream();
-        sendEvent({ type: "queued", message: "Waiting for an available knowledge-base slot." });
-      });
     } catch (err) {
-      if (controller.signal.aborted) return;
       req.log.error({ err }, "Conversation message failed");
-      const throttled = isKbRateLimitError(err);
-      const status = throttled ? 429 : 500;
-      const message = throttled
-        ? "The knowledge base is busy. Please try again shortly."
-        : "Sorry, I could not process you request due to technical error.";
-      if (res.headersSent) {
-        sendEvent({
-          type: "error", message, status,
-          ...(throttled ? { retryAfterSeconds: kbRetryAfterSeconds(err) } : {}),
-        });
-        res.end();
-      } else {
-        if (throttled) res.setHeader("Retry-After", kbRetryAfterSeconds(err));
-        res.status(status).json({ error: message });
-      }
-    } finally {
-      if (heartbeat) clearInterval(heartbeat);
-      res.off("close", onClose);
+      sendEvent({ type: "error", message: "Failed to generate response" });
+      res.end();
     }
   },
 );
