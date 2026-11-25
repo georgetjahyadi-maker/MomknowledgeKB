@@ -14,3 +14,17 @@ mtime_ms = 1794930324159
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/6113ffcd-0a55-4aad-843f-315bf3560171/1206e659-e13f-4b19-bf46-4c2169a618f0"
 storage_version_token = "1794930358683645"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "BwjzlG8h1bYmIzt5mVQlV"
+uri = "file://.local/outputs/kb-production-log-highlighted.html"
+type = "html"
+title = "Production log — highlighted failures"
+description = "Full uploaded log with six AI rate-limit failures highlighted, clickable jump links, and separate labels for startup health-check errors and the crawler timeout."
+logical_id = "3dd9b772-2ff5-46f2-8053-0731eac821fd"
+content_hash = "sha256:7558fb3ee77e0d47ade7f50555c945abe216f4c5cbfe2bb1a971f04d04417fbd"
+size = 44469
+mtime_ms = 1795591791479
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/3dd9b772-2ff5-46f2-8053-0731eac821fd/6342e8d4-d3ba-46b6-90e8-11dd323ebe26"
+storage_version_token = "1795591801405479"
+content_type = "text/html"
