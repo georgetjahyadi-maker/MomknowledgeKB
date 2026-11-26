@@ -24,7 +24,7 @@ export async function preprocessQuery(
       max_tokens: 150,
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: query }],
-    }, { timeout: timeoutMs, maxRetries: 0 });
+    }, { timeout: timeoutMs });
 
     const text =
       response.content[0]?.type === "text" ? response.content[0].text.trim() : "";

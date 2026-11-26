@@ -28,3 +28,17 @@ mtime_ms = 1795591791479
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/3dd9b772-2ff5-46f2-8053-0731eac821fd/6342e8d4-d3ba-46b6-90e8-11dd323ebe26"
 storage_version_token = "1795591801405479"
 content_type = "text/html"
+
+[[outputs]]
+id = "5stqZXo8ebejZVTpWLzJb"
+uri = "file://.local/outputs/kb-api-audit/MOM_KB_Production_API_Audit_25-27_Nov_2026.xlsx"
+type = "table"
+title = "Production API audit — 25–27 November 2026"
+description = "Excel report with 3,252 logged requests, 22 matched upstream rate-limit failures, 5xx metrics and evidence gaps, safe error excerpts, header availability, and 49 current workspace settings clearly separated from production evidence."
+logical_id = "50cf9954-6cd2-4e2b-9ce6-5e8e26ba3fda"
+content_hash = "sha256:f536ed4d80b2941ecdcf4e96a0fc56c6bf87da0aaaea921d93c270b24d403d4a"
+size = 450442
+mtime_ms = 1795736415540
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/50cf9954-6cd2-4e2b-9ce6-5e8e26ba3fda/fbf8d5cd-8db6-4a34-ae07-cccf46620de9"
+storage_version_token = "1795736433833485"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

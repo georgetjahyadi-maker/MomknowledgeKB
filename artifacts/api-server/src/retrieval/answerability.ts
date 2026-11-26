@@ -40,7 +40,7 @@ export async function assessAnswerability(
       return anthropic.messages.create(
         {
           model,
-          max_tokens: 8192,
+          max_tokens: 256,
           tools: [{
             name: "submit_answerability",
             description: "Report whether the supplied KB evidence directly supports the whole question.",
@@ -65,7 +65,7 @@ export async function assessAnswerability(
             },
           ],
         },
-        { timeout: 30_000, maxRetries: 0 },
+        { timeout: 30_000 },
       );
     },
     (error) => logger.warn(

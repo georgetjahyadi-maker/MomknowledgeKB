@@ -5,6 +5,7 @@ import type {
   MessageParam,
 } from "@anthropic-ai/sdk/resources/messages";
 import { anthropic } from "./client.js";
+import { runBackgroundClaudeCall } from "./background-queue.js";
 
 export type { ContentBlockParam, MessageParam };
 
@@ -52,7 +53,7 @@ export async function createVisionMessage(params: {
   maxTokens: number;
   contentBlocks: ContentBlockParam[];
 }): Promise<VisionMessageResult> {
-  const message = await anthropic.messages.create({
+  const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
     model: params.model,
     max_tokens: params.maxTokens,
     messages: [
@@ -61,7 +62,11 @@ export async function createVisionMessage(params: {
         content: params.contentBlocks,
       },
     ],
-  });
+  }));
+
+  if (message.stop_reason === "max_tokens") {
+    throw new Error("Document text extraction exceeded its output limit");
+  }
 
   const textParts: string[] = [];
   for (const block of message.content) {

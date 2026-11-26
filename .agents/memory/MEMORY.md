@@ -3,3 +3,4 @@
 - [KB answer generation](live-chat-format.md) — chat and external queries should avoid a separate classifier call; preserve KB grounding and no-match behavior.
 - [MOM source preference](mom-source-preference.md) — prefer relevant MOM guidance webpages over incidental PDF/Word matches, without excluding useful documents.
 - [KB capacity policy](kb-capacity-policy.md) — queue concurrent sessions safely across chat and external queries; preserve sessions and distinguish rate limits from other faults.
+- [Production log completeness](production-observability.md) — structured errors may be indexed as INFO; reconcile request logs and metrics without inventing missing evidence.

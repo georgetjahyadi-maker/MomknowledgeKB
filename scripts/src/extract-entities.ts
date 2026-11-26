@@ -7,7 +7,7 @@ import {
   kbChunkEntitiesTable,
 } from "@workspace/db";
 import { eq, sql, and, notExists } from "drizzle-orm";
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
 
 interface ExtractedEntity {
   name: string;
@@ -60,12 +60,12 @@ Rules:
 - All entity names used in relationships must also be in the entities array`;
 
 async function extractForDoc(docId: number, content: string): Promise<{ entities: ExtractedEntity[]; relationships: ExtractedRelationship[] }> {
-  const message = await anthropic.messages.create({
+  const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
     model: "claude-haiku-4-5",
     max_tokens: 2048,
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: USER_PROMPT_TEMPLATE(content) }],
-  });
+  }));
 
   const block = message.content[0];
   if (block.type !== "text") return { entities: [], relationships: [] };

@@ -19,7 +19,8 @@ Format the output as structured plain text. Use headings to organise sections.
 Do not add commentary, analysis, or interpretation — only extract what is present.
 Do not skip any content even if it seems minor.`;
 
-const PAGES_PER_BATCH = 5;
+// A smaller output budget is safe only when we also reduce pages per call.
+const PAGES_PER_BATCH = 1;
 const RESOLUTION_DPI = 150;
 
 export interface VisionExtractionResult {
@@ -69,7 +70,7 @@ export async function extractTextViaVision(
     try {
       const result = await createVisionMessage({
         model: "claude-sonnet-4-6",
-        maxTokens: 4096,
+        maxTokens: 2048,
         contentBlocks,
       });
 

@@ -18,48 +18,8 @@ interface ClassifierResponse {
   stop_reason: string | null;
 }
 
-// --- Rate-limit retry helpers ---
-
-const MAX_RATE_LIMIT_RETRIES = 4;
-const BASE_BACKOFF_MS = 1_000;
-const MAX_BACKOFF_MS = 30_000;
-
-function isRateLimitError(
-  err: unknown,
-): err is { status: number; headers?: Headers | Record<string, string> } {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "status" in err &&
-    (err as { status: unknown }).status === 429
-  );
-}
-
-function getRetryAfterMs(
-  err: { headers?: Headers | Record<string, string> },
-  attempt: number,
-): number {
-  const headers = err.headers;
-  const retryAfter = headers instanceof Headers
-    ? headers.get("retry-after")
-    : headers?.["retry-after"];
-  if (retryAfter?.trim()) {
-    const seconds = Number(retryAfter);
-    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
-    const retryAt = Date.parse(retryAfter);
-    if (Number.isNaN(seconds) && Number.isFinite(retryAt)) {
-      return Math.max(0, retryAt - Date.now());
-    }
-  }
-  // Exponential backoff with jitter as fallback
-  return Math.min(
-    BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 500,
-    MAX_BACKOFF_MS,
-  );
-}
-
-// Only malformed model output is retried by the inner loop.
-// Transport/provider 429s are retried by the outer wrapper below.
+// Only malformed model output is retried here.
+// Transport/provider retries belong to the shared Anthropic SDK client.
 async function assessAnswerabilityOnce(
   chunks: RetrievedChunk[],
   request: (attempt: number) => Promise<ClassifierResponse>,
@@ -108,34 +68,13 @@ async function assessAnswerabilityOnce(
   );
 }
 
-// Public entry point — wraps assessAnswerabilityOnce with 429 retry + backoff.
+// Keep the public entry point while avoiding nested SDK/provider retries.
 export async function assessAnswerabilityWithRetry(
   chunks: RetrievedChunk[],
   request: (attempt: number) => Promise<ClassifierResponse>,
   onRetry?: (error: AnswerabilityResponseError) => void,
 ): Promise<RetrievedChunk[] | null> {
-  for (
-    let rateLimitAttempt = 0;
-    rateLimitAttempt < MAX_RATE_LIMIT_RETRIES;
-    rateLimitAttempt++
-  ) {
-    try {
-      return await assessAnswerabilityOnce(chunks, request, onRetry);
-    } catch (err) {
-      if (
-        isRateLimitError(err) &&
-        rateLimitAttempt < MAX_RATE_LIMIT_RETRIES - 1
-      ) {
-        const waitMs = getRetryAfterMs(err, rateLimitAttempt);
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  // Should be unreachable, but satisfies TypeScript
-  throw new AnswerabilityResponseError("Rate limit retries exhausted");
+  return assessAnswerabilityOnce(chunks, request, onRetry);
 }
 
 export function parseAnswerabilityDecision(

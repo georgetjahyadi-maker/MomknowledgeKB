@@ -34,44 +34,8 @@ const router: IRouter = Router();
 
 // Per-process live-chat protection, not a deployment-wide provider quota.
 const llmQueue = new PQueue({ concurrency: 3 });
-const MAX_RATE_LIMIT_RETRIES = 4;
-const BASE_BACKOFF_MS = 1_000;
-const MAX_BACKOFF_MS = 30_000;
 const HISTORY_TURN_LIMIT = 3;
 const HISTORY_FETCH_LIMIT = HISTORY_TURN_LIMIT * 2 + 1;
-
-function isRateLimitError(
-  err: unknown,
-): err is { status: number; headers?: Headers | Record<string, string> } {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "status" in err &&
-    (err as { status: unknown }).status === 429
-  );
-}
-
-function getRetryAfterMs(
-  err: { headers?: Headers | Record<string, string> },
-  attempt: number,
-): number {
-  const headers = err.headers;
-  const retryAfter = headers instanceof Headers
-    ? headers.get("retry-after")
-    : headers?.["retry-after"];
-  if (retryAfter?.trim()) {
-    const seconds = Number(retryAfter);
-    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000;
-    const retryAt = Date.parse(retryAfter);
-    if (Number.isNaN(seconds) && Number.isFinite(retryAt)) {
-      return Math.max(0, retryAt - Date.now());
-    }
-  }
-  return Math.min(
-    BASE_BACKOFF_MS * 2 ** attempt + Math.random() * 500,
-    MAX_BACKOFF_MS,
-  );
-}
 
 async function streamWithRetry(
   message: string,
@@ -80,36 +44,18 @@ async function streamWithRetry(
   model: SupportedModel,
   onDelta: (delta: string) => void,
 ): Promise<void> {
-  for (let attempt = 0; attempt < MAX_RATE_LIMIT_RETRIES; attempt++) {
-    let receivedDelta = false;
-    try {
-      await llmQueue.add(async () => {
-        for await (const delta of synthesizeAnswerStream(
-          message,
-          supportingChunks,
-          history,
-          model,
-        )) {
-          // Restarting after any text would corrupt the guard and duplicate output.
-          if (delta.length > 0) receivedDelta = true;
-          onDelta(delta);
-        }
-      });
-      return;
-    } catch (err) {
-      if (
-        !isRateLimitError(err) ||
-        receivedDelta ||
-        attempt === MAX_RATE_LIMIT_RETRIES - 1
-      ) {
-        throw err;
-      }
-      // Back off outside the queue so this request does not occupy a stream slot.
-      await new Promise((resolve) =>
-        setTimeout(resolve, getRetryAfterMs(err, attempt)),
-      );
+  // The SDK retries establishment failures up to five times. Never restart
+  // iteration after streaming has begun: that could duplicate partial text.
+  await llmQueue.add(async () => {
+    for await (const delta of synthesizeAnswerStream(
+      message,
+      supportingChunks,
+      history,
+      model,
+    )) {
+      onDelta(delta);
     }
-  }
+  });
 }
 
 const MessageBodySchema = z.object({

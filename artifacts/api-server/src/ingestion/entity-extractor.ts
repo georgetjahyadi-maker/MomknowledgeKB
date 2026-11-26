@@ -1,4 +1,4 @@
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
 
 export interface ExtractedEntity {
   name: string;
@@ -59,14 +59,14 @@ Rules:
 
 export async function extractEntities(content: string, docId: number): Promise<ExtractionResult> {
   try {
-    const message = await anthropic.messages.create({
+    const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 2048,
       system: SYSTEM_PROMPT,
       messages: [
         { role: "user", content: userPrompt(content) },
       ],
-    });
+    }));
 
     const block = message.content[0];
     if (block.type !== "text") {
