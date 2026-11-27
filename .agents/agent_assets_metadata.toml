@@ -42,3 +42,45 @@ mtime_ms = 1795736415540
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/50cf9954-6cd2-4e2b-9ce6-5e8e26ba3fda/fbf8d5cd-8db6-4a34-ae07-cccf46620de9"
 storage_version_token = "1795736433833485"
 content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "I3ZvH4AVRnEPOZ_J2_04W"
+uri = "file://.local/outputs/configuration-guide/MOM_KB_Configuration_Explained.xlsx"
+type = "table"
+title = "MOM KB Configuration — Plain-English Excel Guide"
+description = "All 49 screenshot settings explained with examples, effects and cautions, plus common scenarios and a glossary. Snapshot values only; not verified production settings."
+logical_id = "193ccf38-eda0-4aa1-8236-bed1602a3b8d"
+content_hash = "sha256:c80e634ba76166da4091a775e663f071f82c23b1ac49ee10640074b47a28e717"
+size = 23722
+mtime_ms = 1795739583575
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/193ccf38-eda0-4aa1-8236-bed1602a3b8d/bd96d0b7-adb4-4306-a727-6319c70bb70e"
+storage_version_token = "1795739596973950"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+[[outputs]]
+id = "s0P2Z9j7QZ1wvStfk5Sp-"
+uri = "file://.local/outputs/configuration-guide/MOM_KB_Query_API_Technical_Guide.docx"
+type = "word_document"
+title = "KB Query API — Technical Explanation and Flow"
+description = "Editable Word document with 12 sections: request/authentication, end-to-end flow, retrieval/ranking, Claude calls, response examples, errors, queues, retries, cancellation and troubleshooting."
+logical_id = "1343432f-1bd2-4831-8b5a-111e1be7021a"
+content_hash = "sha256:44053a04c3071310e269ce555b651ac8fad3071d75cc02eb8cc48fc9e6815592"
+size = 11509
+mtime_ms = 1795739839356
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/1343432f-1bd2-4831-8b5a-111e1be7021a/cbf59403-08f9-416b-ba9a-fe2e9867f5ed"
+storage_version_token = "1795739852851714"
+content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+[[outputs]]
+id = "J5Bagag53oMW2G3ytKk25"
+uri = "file://.local/outputs/configuration-guide/MOM_KB_Query_API_Technical_Guide.html"
+type = "html"
+title = "KB Query API — Browser-Readable Guide"
+description = "Self-contained browser-readable copy of the technical document, including the flow diagram and configuration tables."
+logical_id = "3977c11f-c687-4dd8-9ce4-3acef01930b4"
+content_hash = "sha256:89256426fb454f25999e43f8f7f03a3eed44f13d724099b218c4f23b1e28be63"
+size = 25678
+mtime_ms = 1795739839350
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/3977c11f-c687-4dd8-9ce4-3acef01930b4/4d0c068b-412e-41c9-a93f-65e4954bdc9a"
+storage_version_token = "1795739854859965"
+content_type = "text/html"
