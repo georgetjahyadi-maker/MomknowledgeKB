@@ -84,3 +84,17 @@ mtime_ms = 1795740257371
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/3977c11f-c687-4dd8-9ce4-3acef01930b4/b9c96875-a06d-4d3e-abe8-079dce1a96ce"
 storage_version_token = "1795740267922963"
 content_type = "text/html"
+
+[[outputs]]
+id = "v67BJQLqWCzlokK9vezHx"
+uri = "file://.local/outputs/configuration-guide/MOM_KB_Actual_Request_Response_Error_Trace.xlsx"
+type = "table"
+title = "Actual queryKB Request, Response and Error — Excel"
+description = "One recorded queryKB case: exact tool input/result, reported HTTP 500 body, timing, user-facing fallback, 14 observed caller events, and a separately labelled backend flow with evidence gaps."
+logical_id = "82beacfa-284d-43d9-913c-55da61272225"
+content_hash = "sha256:c767b88e909b2cc6f39ba6b8c78972b42a167ebf1bb8362220c1fb24fba39927"
+size = 20398
+mtime_ms = 1795758721729
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:6a4e40f4-17d9-4bb2-95e7-c89d6b591639/82beacfa-284d-43d9-913c-55da61272225/c7ed0d32-aa14-483a-8752-025752f5444b"
+storage_version_token = "1795758734748345"
+content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
