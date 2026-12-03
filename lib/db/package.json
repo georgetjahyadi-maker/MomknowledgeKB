@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./pool-config": "./src/pool-config.ts",
     "./schema": "./src/schema/index.ts"
   },
   "scripts": {
