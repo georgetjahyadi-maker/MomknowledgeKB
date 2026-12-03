@@ -29,6 +29,8 @@ import type {
   KbMessagesResponse,
   KbQueryRequest,
   KbQueryResponse,
+  KbRetrieveRequest,
+  KbRetrieveResponse,
   KbScanInput,
   KbStatus,
   KbThrottledResponse,
@@ -813,6 +815,105 @@ export const useQueryKb = <
   TContext
 > => {
   return useMutation(getQueryKbMutationOptions(options));
+};
+
+/**
+ * Retrieval-only search returning ranked passages, deduplicated source citations,
+and retrieval stats for callers that synthesize their own answers.
+Requires the admin API key via Authorization Bearer or x-api-key header.
+Runs local query embeddings (semantic vector search), PostgreSQL full-text
+search, and 1-hop knowledge-graph expansion. Neither the normal path nor the
+zero-keyword-match fallback invokes any generative model (no query expansion,
+answerability check, or answer synthesis).
+Shares the per-process KB request queue: 100 accepted requests including
+10 executing requests. Waiting requests expire after 120 seconds and return
+HTTP 429 with Retry-After.
+
+ * @summary Retrieve ranked passages from the knowledge base without synthesis
+ */
+export const getRetrieveKbUrl = () => {
+  return `/api/kb/retrieve`;
+};
+
+export const retrieveKb = async (
+  kbRetrieveRequest: KbRetrieveRequest,
+  options?: RequestInit,
+): Promise<KbRetrieveResponse> => {
+  return customFetch<KbRetrieveResponse>(getRetrieveKbUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(kbRetrieveRequest),
+  });
+};
+
+export const getRetrieveKbMutationOptions = <
+  TError = ErrorType<ErrorResponse | KbThrottledResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof retrieveKb>>,
+    TError,
+    { data: BodyType<KbRetrieveRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof retrieveKb>>,
+  TError,
+  { data: BodyType<KbRetrieveRequest> },
+  TContext
+> => {
+  const mutationKey = ["retrieveKb"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof retrieveKb>>,
+    { data: BodyType<KbRetrieveRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return retrieveKb(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RetrieveKbMutationResult = NonNullable<
+  Awaited<ReturnType<typeof retrieveKb>>
+>;
+export type RetrieveKbMutationBody = BodyType<KbRetrieveRequest>;
+export type RetrieveKbMutationError = ErrorType<
+  ErrorResponse | KbThrottledResponse
+>;
+
+/**
+ * @summary Retrieve ranked passages from the knowledge base without synthesis
+ */
+export const useRetrieveKb = <
+  TError = ErrorType<ErrorResponse | KbThrottledResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof retrieveKb>>,
+    TError,
+    { data: BodyType<KbRetrieveRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof retrieveKb>>,
+  TError,
+  { data: BodyType<KbRetrieveRequest> },
+  TContext
+> => {
+  return useMutation(getRetrieveKbMutationOptions(options));
 };
 
 /**

@@ -209,6 +209,56 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /kb/retrieve:
+    post:
+      operationId: retrieveKb
+      tags: [kb]
+      summary: Retrieve ranked passages from the knowledge base without synthesis
+      description: |
+        Retrieval-only search returning ranked passages, deduplicated source citations,
+        and retrieval stats for callers that synthesize their own answers.
+        Requires the admin API key via Authorization Bearer or x-api-key header.
+        Runs local query embeddings (semantic vector search), PostgreSQL full-text
+        search, and 1-hop knowledge-graph expansion. Neither the normal path nor the
+        zero-keyword-match fallback invokes any generative model (no query expansion,
+        answerability check, or answer synthesis).
+        Shares the per-process KB request queue: 100 accepted requests including
+        10 executing requests. Waiting requests expire after 120 seconds and return
+        HTTP 429 with Retry-After.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KbRetrieveRequest"
+      responses:
+        "200":
+          description: Ranked passages, source citations, and retrieval stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KbRetrieveResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Admin API key required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/KbThrottled"
+        "500":
+          description: A technical failure other than throttling
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /kb/conversations:
     post:
       operationId: createConversation
@@ -489,6 +539,188 @@ components:
         - answer
         - sources
         - retrievedChunks
+
+    KbRetrieveRequest:
+      type: object
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        topK:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Maximum number of ranked passages to return (defaults to 6)
+      required:
+        - question
+
+    RetrievedPassage:
+      type: object
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+        id:
+          type: integer
+        documentId:
+          type: integer
+        url:
+          type: string
+        sectionHeading:
+          type: string
+          nullable: true
+        content:
+          type: string
+        score:
+          type: number
+        bm25Rank:
+          type: integer
+        vectorRank:
+          type: integer
+        isGraphExpanded:
+          type: boolean
+      required:
+        - rank
+        - id
+        - documentId
+        - url
+        - sectionHeading
+        - content
+        - score
+        - isGraphExpanded
+
+    RetrievalTimings:
+      type: object
+      properties:
+        preprocessMs:
+          type: number
+        embedAndKeywordMs:
+          type: number
+        vectorMs:
+          type: number
+        graphMs:
+          type: number
+        rerankMs:
+          type: number
+        totalRetrievalMs:
+          type: number
+      required:
+        - embedAndKeywordMs
+        - vectorMs
+        - graphMs
+        - rerankMs
+        - totalRetrievalMs
+
+    RetrievalCounts:
+      type: object
+      properties:
+        keyword:
+          type: integer
+        vector:
+          type: integer
+        graph:
+          type: integer
+        final:
+          type: integer
+        expandedQueryCount:
+          type: integer
+      required:
+        - keyword
+        - vector
+        - graph
+        - final
+
+    GraphTraceNode:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        type:
+          type: string
+      required:
+        - id
+        - name
+        - type
+
+    GraphTraceEdge:
+      type: object
+      properties:
+        from:
+          type: string
+        relationship:
+          type: string
+        to:
+          type: string
+        weight:
+          type: number
+      required:
+        - from
+        - relationship
+        - to
+        - weight
+
+    GraphTrace:
+      type: object
+      properties:
+        seedNodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/GraphTraceNode"
+        neighborNodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/GraphTraceNode"
+        edges:
+          type: array
+          items:
+            $ref: "#/components/schemas/GraphTraceEdge"
+        expandedChunkCount:
+          type: integer
+      required:
+        - seedNodes
+        - neighborNodes
+        - edges
+        - expandedChunkCount
+
+    RetrievalStats:
+      type: object
+      properties:
+        timings:
+          $ref: "#/components/schemas/RetrievalTimings"
+        counts:
+          $ref: "#/components/schemas/RetrievalCounts"
+        topScore:
+          type: number
+        graphTrace:
+          $ref: "#/components/schemas/GraphTrace"
+      required:
+        - timings
+        - counts
+        - topScore
+
+    KbRetrieveResponse:
+      type: object
+      properties:
+        passages:
+          type: array
+          items:
+            $ref: "#/components/schemas/RetrievedPassage"
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuerySource"
+        retrievedChunks:
+          type: integer
+        stats:
+          $ref: "#/components/schemas/RetrievalStats"
+      required:
+        - passages
+        - sources
+        - retrievedChunks
+        - stats
 
     CreateConversationRequest:
       type: object
