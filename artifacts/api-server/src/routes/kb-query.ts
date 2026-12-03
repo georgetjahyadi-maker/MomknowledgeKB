@@ -12,6 +12,11 @@ import {
   kbRetryAfterSeconds,
   runKbRequest,
 } from "../lib/kb-request-queue.js";
+import {
+  KB_QUERY_DEADLINE_MS,
+  extractSafeQuotaHeaders,
+  runWithAnthropicRetry,
+} from "../lib/anthropic-quota.js";
 
 const router: IRouter = Router();
 
@@ -29,11 +34,14 @@ router.post("/kb/query", adminAuth, async (req, res) => {
 
   const { question, model = DEFAULT_MODEL } = parsed.data;
   const controller = new AbortController();
-  const onClose = () => controller.abort();
+  const onClose = () => {
+    if (!res.writableEnded) controller.abort();
+  };
   res.once("close", onClose);
 
   try {
     await runKbRequest(async () => {
+      const deadlineAt = Date.now() + KB_QUERY_DEADLINE_MS;
       const { chunks } = await retrieve(question);
       controller.signal.throwIfAborted();
 
@@ -43,7 +51,20 @@ router.post("/kb/query", adminAuth, async (req, res) => {
       }
 
       // The answer model assesses evidence without a separate classifier call.
-      const { answer, sources } = await synthesizeAnswer(question, chunks, [], model);
+      const { answer, sources } = await runWithAnthropicRetry(
+        ({ timeoutMs, signal }) =>
+          synthesizeAnswer(question, chunks, [], model, undefined, {
+            timeoutMs,
+            signal,
+          }),
+        {
+          model,
+          operation: "kb.query.synthesize",
+          deadlineAt,
+          signal: controller.signal,
+          log: req.log,
+        },
+      );
       controller.signal.throwIfAborted();
       if (answer.trim() === NO_MATCH_ANSWER) {
         res.json(createNoMatchQueryResponse(chunks.length));
@@ -54,11 +75,17 @@ router.post("/kb/query", adminAuth, async (req, res) => {
     }, controller.signal);
   } catch (err) {
     if (controller.signal.aborted) return;
-    req.log.error({ err }, "Query failed");
     if (isKbRateLimitError(err)) {
-      res.setHeader("Retry-After", kbRetryAfterSeconds(err));
+      const retryAfterSeconds = kbRetryAfterSeconds(err);
+      const quotaHeaders = extractSafeQuotaHeaders(err.headers);
+      req.log.error(
+        { status: 429, model, retryAfterSeconds, quotaHeaders },
+        "Query failed",
+      );
+      res.setHeader("Retry-After", retryAfterSeconds);
       res.status(429).json({ error: "The knowledge base is busy. Please try again shortly." });
     } else {
+      req.log.error({ err }, "Query failed");
       res.status(500).json({ error: "Failed to process query" });
     }
   } finally {

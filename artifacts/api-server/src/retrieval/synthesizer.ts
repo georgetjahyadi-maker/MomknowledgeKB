@@ -22,7 +22,12 @@ Rules:
 5. Do not speculate or generalize beyond what the selected passages state.
 6. When a question suggests a stressful or uncertain situation (e.g. dismissal, unpaid salary, disputes), open with a brief empathetic line before the factual content. Keep it natural and grounded — avoid sounding scripted or performative.`;
 
-interface AnswerGenerationInput {
+export interface AnswerCallOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+interface AnswerGenerationInput extends AnswerCallOptions {
   question: string;
   history: ConversationTurn[];
   passages: RetrievedChunk[];
@@ -99,7 +104,11 @@ const anthropicAdapter: AnswerModelAdapter = {
           },
         ],
       },
-      { timeout: 60_000, maxRetries: 0 },
+      {
+        timeout: input.timeoutMs ?? 60_000,
+        maxRetries: 0,
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
     );
     const textBlock = response.content.find((block) => block.type === "text");
     if (!textBlock || textBlock.type !== "text") {
@@ -124,7 +133,11 @@ const anthropicAdapter: AnswerModelAdapter = {
         ],
         stream: true,
       },
-      { timeout: 60_000, maxRetries: 0 },
+      {
+        timeout: input.timeoutMs ?? 60_000,
+        maxRetries: 0,
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
     );
 
     for await (const event of stream) {
@@ -168,12 +181,14 @@ export async function synthesizeAnswer(
   history: ConversationTurn[] = [],
   model: SupportedModel = DEFAULT_MODEL,
   adapter: AnswerModelAdapter = anthropicAdapter,
+  options?: AnswerCallOptions,
 ): Promise<AnswerResult> {
   const answer = await adapter.generate({
     question,
     history,
     passages: chunks,
     model,
+    ...options,
   });
   if (!answer.trim()) {
     throw new Error("Answer model returned an empty answer");

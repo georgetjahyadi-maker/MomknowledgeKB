@@ -3,6 +3,12 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { makeImageBlock, makeTextBlock, createVisionMessage } from "@workspace/integrations-anthropic-ai";
+import { logger } from "../lib/logger.js";
+import { isKbRateLimitError } from "../lib/kb-request-queue.js";
+import {
+  extractSafeQuotaHeaders,
+  recordAnthropicCooldown,
+} from "../lib/anthropic-quota.js";
 
 const EXTRACTION_PROMPT = `You are processing a page from a document.
 
@@ -37,25 +43,25 @@ export async function extractTextViaVision(
     const rendered = await renderPdfPages(buffer);
     pageImages = rendered.images;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`  [WARN] PDF rendering failed for ${pdfUrl}: ${msg}`);
+    logger.warn({ pdfUrl, err }, "PDF rendering failed for vision extraction");
     return null;
   }
 
   if (pageImages.length === 0) {
-    console.warn(`  [WARN] No pages rendered for ${pdfUrl}`);
+    logger.warn({ pdfUrl }, "No pages rendered for vision extraction");
     return null;
   }
 
   const pageCount = pageImages.length;
   const textParts: string[] = [];
+  const model = "claude-sonnet-4-6";
 
   const batches = chunkArray(pageImages, PAGES_PER_BATCH);
   for (let bi = 0; bi < batches.length; bi++) {
     const batch = batches[bi];
     const batchStart = bi * PAGES_PER_BATCH + 1;
     const batchEnd = batchStart + batch.length - 1;
-    console.log(`    Extracting pages ${batchStart}–${batchEnd} of ${pageCount}...`);
+    logger.info({ pdfUrl, batchStart, batchEnd, pageCount }, "Extracting PDF pages via vision");
 
     const contentBlocks = [
       ...batch.map((img) => makeImageBlock(img.toString("base64"), "image/png")),
@@ -68,7 +74,7 @@ export async function extractTextViaVision(
 
     try {
       const result = await createVisionMessage({
-        model: "claude-sonnet-4-6",
+        model,
         maxTokens: 4096,
         contentBlocks,
       });
@@ -77,19 +83,32 @@ export async function extractTextViaVision(
         textParts.push(result.text);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`    [WARN] Extraction failed for batch ${bi + 1}: ${msg}`);
+      if (isKbRateLimitError(err)) {
+        recordAnthropicCooldown(err.headers);
+      }
+      logger.warn(
+        {
+          pdfUrl,
+          model,
+          batch: bi + 1,
+          operation: "ingestion.extractTextViaVision",
+          ...(isKbRateLimitError(err)
+            ? { status: 429, quotaHeaders: extractSafeQuotaHeaders(err.headers) }
+            : { err }),
+        },
+        "Vision extraction failed for PDF batch",
+      );
     }
   }
 
   if (textParts.length === 0) {
-    console.warn(`  [WARN] Vision extraction returned no content for ${pdfUrl}`);
+    logger.warn({ pdfUrl }, "Vision extraction returned no content");
     return null;
   }
 
   const text = textParts.join("\n\n---\n\n");
   if (text.trim().length < 20) {
-    console.warn(`  [WARN] Extracted text too short for ${pdfUrl}`);
+    logger.warn({ pdfUrl }, "Vision extracted text too short");
     return null;
   }
 

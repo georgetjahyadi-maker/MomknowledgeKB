@@ -43,6 +43,9 @@ try {
           "../lib/logger.js": `
             export const logger = { info() {}, warn() {}, error() {} };
           `,
+          "./logger.js": `
+            export const logger = { info() {}, warn() {}, error() {} };
+          `,
           "./query-embedder.js": `
             export const embedQuery = (...args) => globalThis.__retrieveTest.embedQuery(...args);
           `,

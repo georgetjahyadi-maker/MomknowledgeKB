@@ -38,6 +38,12 @@ try {
           "../middleware/adminAuth.js": `
             export const adminAuth = Object.assign(() => {}, { testAuthMarker: true });
           `,
+          "../lib/logger.js": `
+            export const logger = { info() {}, warn() {}, error() {} };
+          `,
+          "./logger.js": `
+            export const logger = { info() {}, warn() {}, error() {} };
+          `,
           "../retrieval/index.js": `
             export const NO_MATCH_ANSWER = ${JSON.stringify(NO_MATCH_ANSWER)};
             export const retrieve = (...args) => globalThis.__queryTest.retrieve(...args);
@@ -164,7 +170,10 @@ test("invalid question or model fails validation without retrieval or model call
 
 test("provider failures remain technical errors, never false no-match responses", async () => {
   for (const status of [429, 503]) {
-    const error = Object.assign(new Error("Provider unavailable"), { status });
+    const error = Object.assign(
+      new Error("Provider unavailable"),
+      status === 429 ? { status, headers: { "retry-after": "0" } } : { status },
+    );
     const { response, calls } = await invoke({ error });
     assert.equal(response.code, status === 429 ? 429 : 500);
     assert.deepEqual(response.body, {
@@ -172,9 +181,14 @@ test("provider failures remain technical errors, never false no-match responses"
         ? "The knowledge base is busy. Please try again shortly."
         : "Failed to process query",
     });
-    if (status === 429) assert.equal(response.headers["retry-after"], 15);
-    assert.equal(calls.model.length, 1);
-    assert.equal(calls.errors[0][0].err, error);
+    if (status === 429) {
+      assert.equal(response.headers["retry-after"], 0);
+      assert.equal(calls.errors[0][0].status, 429);
+      assert.equal("err" in calls.errors[0][0], false);
+    } else {
+      assert.equal(calls.errors[0][0].err, error);
+    }
+    assert.equal(calls.model.length, status === 429 ? 4 : 1);
   }
 });
 

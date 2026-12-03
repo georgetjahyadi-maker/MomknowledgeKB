@@ -1,4 +1,11 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { logger } from "../lib/logger.js";
+import { isKbRateLimitError } from "../lib/kb-request-queue.js";
+import {
+  extractSafeQuotaHeaders,
+  getAnthropicCooldownRemainingMs,
+  recordAnthropicCooldown,
+} from "../lib/anthropic-quota.js";
 
 export interface PreprocessResult {
   queries: string[];
@@ -18,9 +25,19 @@ export async function preprocessQuery(
   query: string,
   timeoutMs = 5000
 ): Promise<PreprocessResult | null> {
+  const model = "claude-haiku-4-5";
+  const cooldownMs = getAnthropicCooldownRemainingMs();
+  if (cooldownMs > 0) {
+    logger.warn(
+      { operation: "kb.query.preprocess", model, cooldownMs },
+      "Skipping optional query expansion while shared Anthropic quota is cooling down",
+    );
+    return null;
+  }
+
   try {
     const response = await anthropic.messages.create({
-      model: "claude-haiku-4-5",
+      model,
       max_tokens: 150,
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: query }],
@@ -51,7 +68,19 @@ export async function preprocessQuery(
     if (queries.length === 0) return null;
 
     return { queries, entities };
-  } catch {
+  } catch (err) {
+    if (isKbRateLimitError(err)) {
+      recordAnthropicCooldown(err.headers);
+      logger.warn(
+        {
+          operation: "kb.query.preprocess",
+          model,
+          status: 429,
+          quotaHeaders: extractSafeQuotaHeaders(err.headers),
+        },
+        "Query expansion rate-limited; skipping expansion",
+      );
+    }
     return null;
   }
 }

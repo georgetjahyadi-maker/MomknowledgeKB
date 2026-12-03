@@ -8,6 +8,10 @@ export const logger = pino({
     "req.headers.authorization",
     "req.headers.cookie",
     "res.headers['set-cookie']",
+    "err.headers.authorization",
+    "err.headers['x-api-key']",
+    "err.headers.cookie",
+    "err.headers['set-cookie']",
   ],
   ...(isProduction
     ? {}
