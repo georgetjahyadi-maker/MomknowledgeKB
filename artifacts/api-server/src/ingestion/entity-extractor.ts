@@ -1,4 +1,4 @@
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, resolveModel } from "@workspace/integrations-anthropic-ai";
 import { logger } from "../lib/logger.js";
 import { isKbRateLimitError } from "../lib/kb-request-queue.js";
 import {
@@ -67,7 +67,7 @@ export async function extractEntities(content: string, docId: number): Promise<E
   const model = "claude-haiku-4-5";
   try {
     const message = await anthropic.messages.create({
-      model,
+      model: resolveModel(model),
       max_tokens: 2048,
       system: SYSTEM_PROMPT,
       messages: [

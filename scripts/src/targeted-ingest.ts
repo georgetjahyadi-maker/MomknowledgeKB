@@ -12,7 +12,7 @@ import {
 import { eq, and, count } from "drizzle-orm";
 import { chunkText } from "./chunker.js";
 import { generateEmbedding } from "./embedder.js";
-import { anthropic as client } from "@workspace/integrations-anthropic-ai";
+import { anthropic as client, resolveModel } from "@workspace/integrations-anthropic-ai";
 
 const MISSING_URLS = [
   "https://www.mom.gov.sg/employment-practices/leave/annual-leave/eligibility-and-entitlement",
@@ -137,7 +137,7 @@ Return a JSON object with:
 Return only valid JSON, no markdown.`;
 
   const response = await client.messages.create({
-    model: "claude-haiku-4-5",
+    model: resolveModel("claude-haiku-4-5"),
     max_tokens: 1024,
     messages: [{ role: "user", content: prompt }],
   });

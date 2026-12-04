@@ -69,9 +69,8 @@ function normalizeAnswerResult(
   };
 }
 
-async function getAnthropicClient() {
-  const integration = await import("@workspace/integrations-anthropic-ai");
-  return integration.anthropic;
+async function getAnthropicIntegration() {
+  return import("@workspace/integrations-anthropic-ai");
 }
 
 function buildAnswerContext(
@@ -90,10 +89,10 @@ function buildAnswerContext(
 
 const anthropicAdapter: AnswerModelAdapter = {
   async generate(input) {
-    const anthropic = await getAnthropicClient();
+    const { anthropic, resolveModel } = await getAnthropicIntegration();
     const response = await anthropic.messages.create(
       {
-        model: input.model,
+        model: resolveModel(input.model),
         max_tokens: 600,
         system: SYSTEM_PROMPT,
         messages: [
@@ -118,10 +117,10 @@ const anthropicAdapter: AnswerModelAdapter = {
   },
 
   async *stream(input) {
-    const anthropic = await getAnthropicClient();
+    const { anthropic, resolveModel } = await getAnthropicIntegration();
     const stream = await anthropic.messages.create(
       {
-        model: input.model,
+        model: resolveModel(input.model),
         max_tokens: 600,
         system: SYSTEM_PROMPT,
         messages: [

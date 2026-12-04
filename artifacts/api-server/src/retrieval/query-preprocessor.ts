@@ -1,4 +1,4 @@
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, resolveModel } from "@workspace/integrations-anthropic-ai";
 import { logger } from "../lib/logger.js";
 import { isKbRateLimitError } from "../lib/kb-request-queue.js";
 import {
@@ -37,7 +37,7 @@ export async function preprocessQuery(
 
   try {
     const response = await anthropic.messages.create({
-      model,
+      model: resolveModel(model),
       max_tokens: 150,
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: query }],

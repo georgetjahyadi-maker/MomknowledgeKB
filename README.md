@@ -22,7 +22,7 @@ To run the application locally, you need three things running:
 
 ## Environment Variables
 
-> **Note on `.env` files:** The Node/Vite apps themselves do **not** auto-load a root `.env` file (`vite.config.ts` also evaluates `process.env.PORT` and `process.env.BASE_PATH` before Vite loads `.env`). Instead, use `./start-db` and `./start`, which source `.env` from the repository root (see `.env.example`).
+> **Note on `.env` files:** The Node/Vite apps themselves do **not** auto-load a root `.env` file (`vite.config.ts` also evaluates `process.env.PORT` and `process.env.BASE_PATH` before Vite loads `.env`). Instead, use `./start-db.sh` and `./start.sh`, which source `.env` from the repository root (see `.env.example`).
 
 ### Required for API Server (`@workspace/api-server`)
 
@@ -32,8 +32,9 @@ The server throws on startup if any of these are missing:
 | --- | --- | --- |
 | `PORT` | HTTP listen port. **Must be `8080` in local dev** to match Vite's `/api` proxy (`artifacts/chat-ui/vite.config.ts`). | `8080` |
 | `DATABASE_URL` | PostgreSQL connection string (also used by Drizzle Kit in `lib/db`). | `postgres://postgres:postgres@localhost:5432/kb` |
-| `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Anthropic API base URL. | `https://api.anthropic.com` |
-| `AI_INTEGRATIONS_ANTHROPIC_API_KEY` | Anthropic API key. | `sk-ant-...` |
+| `AI_INTEGRATIONS_ANTHROPIC_BASE_URL` | Anthropic or Anthropic-compatible gateway base URL (no trailing `/v1`). | `https://api.anthropic.com` or `https://openrouter.ai/api` |
+| `AI_INTEGRATIONS_ANTHROPIC_API_KEY` | API key sent via `x-api-key` *(set either this or `AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN`)*. | `sk-ant-...` |
+| `AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN` | Bearer token sent via `Authorization: Bearer ...` (e.g. for OpenRouter) *(set either this or `AI_INTEGRATIONS_ANTHROPIC_API_KEY`)*. | `sk-or-v1-...` |
 
 ### Required for Chat UI (`@workspace/chat-ui`)
 
@@ -59,6 +60,8 @@ Required to use `/admin` and endpoints guarded by `adminAuth` (`/api/kb/query`, 
 | --- | --- | --- |
 | `LOG_LEVEL` | API Server | Pino log level (default: `info`). |
 | `NODE_ENV` | API Server | `development` enables `pino-pretty` formatting; `production` outputs structured JSON. |
+| `LLM_SONNET_MODEL` | API Server / Scripts | Optional override for logical model `claude-sonnet-4-6` (e.g. `anthropic/claude-sonnet-4.6` on OpenRouter). |
+| `LLM_HAIKU_MODEL` | API Server / Scripts | Optional override for logical model `claude-haiku-4-5` (e.g. `anthropic/claude-haiku-4.5` on OpenRouter). |
 | `CHAT_PASSWORD` | API Server | Only required if calling `POST /api/auth/login`. |
 | `MIGRATION_TOKEN` | API Server | Bearer token required only if calling `POST /api/admin/migrate-from-dev`. |
 | `KB_CRAWL_CHROMIUM_PATH` | CLI (`tools/kb-crawl`) | Optional Chromium executable path for the standalone `pnpm kb:crawl` CLI. |
@@ -75,27 +78,40 @@ cp .env.example .env
 # Edit .env and set AI_INTEGRATIONS_ANTHROPIC_API_KEY (and any other values)
 ```
 
-### 2. Start PostgreSQL + push schema (`./start-db`)
+### 2. Start PostgreSQL + push schema (`./start-db.sh`)
 
 ```bash
-./start-db
+./start-db.sh
 ```
 
-`./start-db.sh` sources `.env`, starts (or creates) the Docker `docker.io/pgvector/pgvector:pg16` container with a persistent volume, enables the `vector` extension, and runs `pnpm --filter @workspace/db run push` (pass `--no-push` to skip the schema push).
+`./start-db.sh` sources `.env`, starts (or creates) the Docker `pgvector/pgvector:pg16` container with a persistent volume, enables the `vector` extension, and runs `pnpm --filter @workspace/db run push` (pass `--no-push` to skip the schema push).
 
-### 3. Start the API server and Chat UI (`./start`)
+### 3. Start the API server and Chat UI (`./start.sh`)
 
 ```bash
-./start
+./start.sh
 ```
 
-`./start` sources `.env` and launches both `@workspace/api-server` (on `API_PORT`, default `8080`) and `@workspace/chat-ui` (on `UI_PORT`, default `5173`), stopping both cleanly on `Ctrl+C`.
+`./start.sh` sources `.env` and launches both `@workspace/api-server` (on `API_PORT`, default `8080`) and `@workspace/chat-ui` (on `UI_PORT`, default `5173`), stopping both cleanly on `Ctrl+C`.
 
 Open:
 - **Chat UI:** `http://localhost:5173/`
 - **KB Admin UI:** `http://localhost:5173/admin`
 
 *(Both scripts also accept `ENV_FILE=/path/to/custom.env` if you want to use a different env file.)*
+
+### Using OpenRouter for Local Testing
+
+In `.env`, set:
+
+```dotenv
+AI_INTEGRATIONS_ANTHROPIC_BASE_URL=https://openrouter.ai/api
+AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN=sk-or-v1-...
+LLM_SONNET_MODEL=anthropic/claude-sonnet-4.6
+LLM_HAIKU_MODEL=anthropic/claude-haiku-4.5
+```
+
+(Leave `AI_INTEGRATIONS_ANTHROPIC_API_KEY` unset so the client sends `Authorization: Bearer` instead of `x-api-key`.)
 
 ---
 

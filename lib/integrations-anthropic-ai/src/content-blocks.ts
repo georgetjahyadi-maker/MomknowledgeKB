@@ -5,6 +5,7 @@ import type {
   MessageParam,
 } from "@anthropic-ai/sdk/resources/messages";
 import { anthropic } from "./client.js";
+import { resolveModel } from "./models.js";
 
 export type { ContentBlockParam, MessageParam };
 
@@ -53,7 +54,7 @@ export async function createVisionMessage(params: {
   contentBlocks: ContentBlockParam[];
 }): Promise<VisionMessageResult> {
   const message = await anthropic.messages.create({
-    model: params.model,
+    model: resolveModel(params.model),
     max_tokens: params.maxTokens,
     messages: [
       {

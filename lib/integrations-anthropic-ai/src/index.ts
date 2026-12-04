@@ -1,4 +1,5 @@
 export { anthropic } from "./client";
+export { resolveModel } from "./models";
 export { batchProcess, batchProcessWithSSE, isRateLimitError, type BatchOptions } from "./batch";
 export {
   makePdfDocumentBlock,

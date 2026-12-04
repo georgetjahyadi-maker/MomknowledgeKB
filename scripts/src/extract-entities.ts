@@ -7,7 +7,7 @@ import {
   kbChunkEntitiesTable,
 } from "@workspace/db";
 import { eq, sql, and, notExists } from "drizzle-orm";
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, resolveModel } from "@workspace/integrations-anthropic-ai";
 
 interface ExtractedEntity {
   name: string;
@@ -61,7 +61,7 @@ Rules:
 
 async function extractForDoc(docId: number, content: string): Promise<{ entities: ExtractedEntity[]; relationships: ExtractedRelationship[] }> {
   const message = await anthropic.messages.create({
-    model: "claude-haiku-4-5",
+    model: resolveModel("claude-haiku-4-5"),
     max_tokens: 2048,
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: USER_PROMPT_TEMPLATE(content) }],

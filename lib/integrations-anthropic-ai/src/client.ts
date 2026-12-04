@@ -1,18 +1,23 @@
 import Anthropic from "@anthropic-ai/sdk";
 
-if (!process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL) {
+const baseURL = process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL?.trim();
+if (!baseURL) {
   throw new Error(
     "AI_INTEGRATIONS_ANTHROPIC_BASE_URL must be set. Did you forget to provision the Anthropic AI integration?",
   );
 }
 
-if (!process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY) {
+const apiKey = process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY?.trim() || null;
+const authToken = process.env.AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN?.trim() || null;
+
+if (!apiKey && !authToken) {
   throw new Error(
-    "AI_INTEGRATIONS_ANTHROPIC_API_KEY must be set. Did you forget to provision the Anthropic AI integration?",
+    "AI_INTEGRATIONS_ANTHROPIC_API_KEY or AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN must be set. Did you forget to provision the Anthropic AI integration?",
   );
 }
 
 export const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+  apiKey,
+  authToken,
+  baseURL,
 });

@@ -36,7 +36,9 @@ export VITE_ADMIN_API_KEY
 missing=()
 if [[ -z "${DATABASE_URL:-}" ]]; then missing+=("DATABASE_URL"); fi
 if [[ -z "${AI_INTEGRATIONS_ANTHROPIC_BASE_URL:-}" ]]; then missing+=("AI_INTEGRATIONS_ANTHROPIC_BASE_URL"); fi
-if [[ -z "${AI_INTEGRATIONS_ANTHROPIC_API_KEY:-}" ]]; then missing+=("AI_INTEGRATIONS_ANTHROPIC_API_KEY"); fi
+if [[ -z "${AI_INTEGRATIONS_ANTHROPIC_API_KEY:-}" && -z "${AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN:-}" ]]; then
+  missing+=("AI_INTEGRATIONS_ANTHROPIC_API_KEY or AI_INTEGRATIONS_ANTHROPIC_AUTH_TOKEN")
+fi
 
 if [[ "${#missing[@]}" -gt 0 ]]; then
   echo "Error: missing required environment variable(s) in $ENV_FILE: ${missing[*]}" >&2
