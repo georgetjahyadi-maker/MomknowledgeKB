@@ -64,6 +64,7 @@ try {
                 create: (...args) => globalThis.__retrieveTest.anthropicCreate(...args),
               },
             };
+            export const resolveModel = (model) => model;
           `,
         };
         builder.onResolve({ filter: /.*/ }, args =>

@@ -80,6 +80,7 @@ try {
                 create: (...args) => globalThis.__retryAnthropic.create(...args),
               },
             };
+            export const resolveModel = (model) => model;
           `,
         };
         builder.onResolve({ filter: /.*/ }, args =>
