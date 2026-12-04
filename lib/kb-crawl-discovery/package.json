@@ -1,0 +1,15 @@
+{
+  "name": "@workspace/kb-crawl-discovery",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./sitemap-discovery": "./src/sitemap-discovery.ts",
+    "./mom-faq-discovery": "./src/mom-faq-discovery.ts",
+    "./ssrf-guard": "./src/ssrf-guard.ts"
+  },
+  "dependencies": {
+    "axios": "^1.14.0",
+    "cheerio": "^1.2.0"
+  }
+}

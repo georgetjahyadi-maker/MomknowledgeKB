@@ -186,6 +186,9 @@ importers:
       '@workspace/integrations-anthropic-ai':
         specifier: workspace:*
         version: link:../../lib/integrations-anthropic-ai
+      '@workspace/kb-crawl-discovery':
+        specifier: workspace:*
+        version: link:../../lib/kb-crawl-discovery
       '@xenova/transformers':
         specifier: ^2.17.2
         version: 2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)
@@ -704,6 +707,15 @@ importers:
         specifier: 'catalog:'
         version: 25.3.5
 
+  lib/kb-crawl-discovery:
+    dependencies:
+      axios:
+        specifier: ^1.14.0
+        version: 1.14.0
+      cheerio:
+        specifier: ^1.2.0
+        version: 1.2.0
+
   scripts:
     dependencies:
       '@workspace/db':
@@ -737,6 +749,43 @@ importers:
       '@types/pdf-parse':
         specifier: ^1.1.4
         version: 1.1.5
+      tsx:
+        specifier: 'catalog:'
+        version: 4.21.0
+
+  tools/kb-crawl:
+    dependencies:
+      '@anthropic-ai/sdk':
+        specifier: ^0.78.0
+        version: 0.78.0(zod@4.3.6)
+      '@huggingface/tokenizers':
+        specifier: 0.2.0
+        version: 0.2.0
+      '@workspace/kb-crawl-discovery':
+        specifier: workspace:*
+        version: link:../../lib/kb-crawl-discovery
+      '@xenova/transformers':
+        specifier: ^2.17.2
+        version: 2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)
+      axios:
+        specifier: ^1.14.0
+        version: 1.14.0
+      cheerio:
+        specifier: ^1.2.0
+        version: 1.2.0
+      mammoth:
+        specifier: ^1.12.0
+        version: 1.12.0
+      pdf-parse:
+        specifier: ^1.1.4
+        version: 1.1.4
+      playwright-core:
+        specifier: ^1.65.0
+        version: 1.65.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 25.3.5
       tsx:
         specifier: 'catalog:'
         version: 4.21.0
@@ -882,6 +931,9 @@ packages:
   '@huggingface/jinja@0.2.2':
     resolution: {integrity: sha512-/KPde26khDUIPkTGU82jdtTW9UAuvUTumCAbFs/7giR0SxsvZC4hru51PBvpijH6BVkHcROcvZM/lpy5h1jRRA==}
     engines: {node: '>=18'}
+
+  '@huggingface/tokenizers@0.2.0':
+    resolution: {integrity: sha512-LidMHe1FpcSYH4vcSjXooda34pC0M8m1gmDOv7SQi6Iv+ib1zX7J3sHBCC9/3FPCkn2k1b55FneVqMRxrr99pg==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -4257,6 +4309,8 @@ snapshots:
       react-hook-form: 7.71.2(react@19.1.0)
 
   '@huggingface/jinja@0.2.2': {}
+
+  '@huggingface/tokenizers@0.2.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

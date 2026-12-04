@@ -9,6 +9,7 @@ async function getEmbedder(): Promise<EmbedFn> {
   env.useBrowserCache = false;
 
   const pipe = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", {
+    revision: "751bff37182d3f1213fa05d7196b954e230abad9",
     quantized: true,
   });
 

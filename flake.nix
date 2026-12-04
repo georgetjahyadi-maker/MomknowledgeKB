@@ -23,6 +23,7 @@
             uv
             nodejs_24
             pnpm_10
+            poppler-utils
           ];
 
           shellHook = ''
