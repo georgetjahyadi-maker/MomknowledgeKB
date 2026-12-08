@@ -1,7 +1,6 @@
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { assertSafeUrl } from "./ssrf-guard.js";
-import { renderWebsiteHtml } from "./browser-renderer.js";
 import { discoverMomFaqUrls, isMomFaqLandingPage } from "./mom-faq-discovery.js";
 import { discoverSitemapUrls, scopedSitemapUrl } from "./sitemap-discovery.js";
 import { logger } from "../lib/logger.js";
@@ -99,6 +98,43 @@ const httpHeaders = {
 };
 
 const MAX_REDIRECTS = 5;
+const MAX_HTML_BYTES = 10 * 1024 * 1024;
+
+export async function fetchWebsiteHtml(url: string): Promise<string> {
+  let currentUrl = url;
+
+  for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    await assertSafeUrl(currentUrl);
+    const resp = await axios.get<ArrayBuffer>(currentUrl, {
+      headers: httpHeaders,
+      responseType: "arraybuffer",
+      timeout: 15000,
+      maxRedirects: 0,
+      maxContentLength: MAX_HTML_BYTES,
+      validateStatus: () => true,
+    });
+
+    if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
+      currentUrl = new URL(String(resp.headers.location), currentUrl).href;
+      continue;
+    }
+
+    if (resp.status >= 400) {
+      throw new Error(`HTML crawl returned HTTP ${resp.status}`);
+    }
+
+    const contentType = String(resp.headers["content-type"] ?? "").toLowerCase();
+    if (!contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {
+      throw new Error("HTML crawl did not return HTML");
+    }
+
+    const html = Buffer.from(resp.data).toString("utf8");
+    logger.info({ hostname: new URL(currentUrl).hostname, htmlBytes: Buffer.byteLength(html) }, "Fetched website HTML");
+    return html;
+  }
+
+  throw new Error("Too many HTML crawl redirects");
+}
 
 async function safeGet(
   url: string,
@@ -107,6 +143,7 @@ async function safeGet(
   let currentUrl = url;
 
   for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    await assertSafeUrl(currentUrl);
     const resp = await axios.get(currentUrl, {
       ...options,
       headers: { ...(options.headers ?? httpHeaders) },
@@ -116,9 +153,7 @@ async function safeGet(
     });
 
     if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
-      const nextUrl = new URL(resp.headers.location as string, currentUrl).href;
-      await assertSafeUrl(nextUrl);
-      currentUrl = nextUrl;
+      currentUrl = new URL(resp.headers.location as string, currentUrl).href;
       continue;
     }
 
@@ -132,6 +167,7 @@ async function safeHead(url: string): Promise<import("axios").AxiosResponse | nu
   let currentUrl = url;
 
   for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    await assertSafeUrl(currentUrl);
     const resp = await axios.head(currentUrl, {
       headers: httpHeaders,
       timeout: 10000,
@@ -142,9 +178,7 @@ async function safeHead(url: string): Promise<import("axios").AxiosResponse | nu
     if (!resp) return null;
 
     if (resp.status >= 300 && resp.status < 400 && resp.headers.location) {
-      const nextUrl = new URL(resp.headers.location as string, currentUrl).href;
-      await assertSafeUrl(nextUrl);
-      currentUrl = nextUrl;
+      currentUrl = new URL(resp.headers.location as string, currentUrl).href;
       continue;
     }
 
@@ -178,7 +212,7 @@ export async function scanUrl(
 
   if (depth > 0 && isMomFaqLandingPage(startUrl)) {
     onInfo?.("Loading the MOM FAQ page and discovering URLs from its official sitemap. No documents are being ingested.");
-    const html = await renderWebsiteHtml(startUrl);
+    const html = await fetchWebsiteHtml(startUrl);
     const $ = cheerio.load(html);
     const entries = await discoverMomFaqUrls(startUrl);
     const root: DiscoveredResource = {
@@ -196,13 +230,13 @@ export async function scanUrl(
       resources.push(resource);
       onResource?.(resource);
     }
-    onInfo?.(`Discovered ${entries.length} FAQ URLs from MOM's published sitemap, plus the landing page. Titles are inferred from URLs until ingestion. Review the list before ingesting; sitemap coverage is not a guarantee of every live FAQ. Answer pages are rendered with JavaScript when ingested.`);
+    onInfo?.(`Discovered ${entries.length} FAQ URLs from MOM's published sitemap, plus the landing page. Titles are inferred from URLs until ingestion. Review the list before ingesting; sitemap coverage is not a guarantee of every live FAQ. Answer pages are fetched directly as HTML when ingested.`);
     return resources;
   }
 
   if (depth > 0 && !isFileAttachment(startUrl)) {
-    onInfo?.("Rendering the starting page and checking published sitemaps for URLs within this website section. No documents are being ingested.");
-    initialHtml = await renderWebsiteHtml(startUrl);
+    onInfo?.("Fetching the starting page and checking published sitemaps for URLs within this website section. No documents are being ingested.");
+    initialHtml = await fetchWebsiteHtml(startUrl);
     const discovery = await discoverSitemapUrls(startUrl);
     if (discovery.entries.length) {
       const $ = cheerio.load(initialHtml);
@@ -232,7 +266,7 @@ export async function scanUrl(
       onInfo?.(`Discovered ${resources.length} URLs from published sitemaps and starting-page links. Sitemap pages stay within the selected section; linked documents may be outside it. Titles are inferred until ingestion. Review before ingesting; this does not guarantee every live URL. ${discovery.warnings.join(" ")}`);
       return resources;
     }
-    onInfo?.(`No usable sitemap URLs were found for this section. Continuing with JavaScript-rendered link discovery to depth ${depth}; interactive-only links may be missed. ${discovery.warnings.join(" ")}`);
+    onInfo?.(`No usable sitemap URLs were found for this section. Continuing with HTML link discovery to depth ${depth}; JavaScript-only links may be missed. ${discovery.warnings.join(" ")}`);
   }
 
   while (queue.length > 0) {
@@ -272,7 +306,7 @@ export async function scanUrl(
         continue;
       }
 
-      const html = url === startUrl && initialHtml ? initialHtml : await renderWebsiteHtml(url);
+      const html = url === startUrl && initialHtml ? initialHtml : await fetchWebsiteHtml(url);
       const $ = cheerio.load(html);
       const title = $("h1").first().text().trim() || $("title").text().trim() || url;
       const contentLength = Buffer.byteLength(html);
@@ -315,7 +349,7 @@ export async function crawlPage(url: string, allowedHostname: string, basePath?:
   linkedPdfs: string[];
 } | null> {
   try {
-    const html = await renderWebsiteHtml(url);
+    const html = await fetchWebsiteHtml(url);
     const $ = cheerio.load(html);
     const title = $("h1").first().text().trim() || $("title").text().trim() || url;
     const content = extractTextContent($);

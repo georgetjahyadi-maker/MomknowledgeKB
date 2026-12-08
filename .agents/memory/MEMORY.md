@@ -1,5 +1,5 @@
 - [Production ingestion connections](production-ingestion.md) — a closed progress stream does not prove ingestion stopped; reconcile saved data before retrying.
-- [Website ingestion requirements](website-ingestion.md) — production website ingestion must execute JavaScript rather than rely on static HTML.
+- [Website ingestion requirements](website-ingestion.md) — fetch website pages directly as HTML without Playwright/Chromium; keep sitemap discovery and SSRF checks.
 - [KB answer generation](live-chat-format.md) — chat and external queries should avoid a separate classifier call; preserve KB grounding and no-match behavior.
 - [MOM source preference](mom-source-preference.md) — prefer relevant MOM guidance webpages over incidental PDF/Word matches, without excluding useful documents.
 - [KB capacity policy](kb-capacity-policy.md) — queue concurrent sessions safely across chat and external queries; preserve sessions and distinguish rate limits from other faults.
