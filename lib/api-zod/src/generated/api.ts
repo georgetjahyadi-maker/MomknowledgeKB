@@ -248,6 +248,105 @@ export const QueryKbResponse = zod.object({
 });
 
 /**
+ * Retrieval-only search returning ranked passages, deduplicated source citations,
+and retrieval stats for callers that synthesize their own answers.
+Requires the admin API key via Authorization Bearer or x-api-key header.
+Runs local query embeddings (semantic vector search), PostgreSQL full-text
+search, and 1-hop knowledge-graph expansion. Neither the normal path nor the
+zero-keyword-match fallback invokes any generative model (no query expansion,
+answerability check, or answer synthesis).
+Shares the per-process KB request queue: 100 accepted requests including
+10 executing requests. Waiting requests expire after 120 seconds and return
+HTTP 429 with Retry-After.
+
+ * @summary Retrieve ranked passages from the knowledge base without synthesis
+ */
+export const retrieveKbBodyQuestionMax = 2000;
+
+export const retrieveKbBodyTopKMax = 20;
+
+export const RetrieveKbBody = zod.object({
+  question: zod.string().min(1).max(retrieveKbBodyQuestionMax),
+  topK: zod
+    .number()
+    .min(1)
+    .max(retrieveKbBodyTopKMax)
+    .optional()
+    .describe("Maximum number of ranked passages to return (defaults to 6)"),
+});
+
+export const RetrieveKbResponse = zod.object({
+  passages: zod.array(
+    zod.object({
+      rank: zod.number().min(1),
+      id: zod.number(),
+      documentId: zod.number(),
+      url: zod.string(),
+      sectionHeading: zod.string().nullable(),
+      content: zod.string(),
+      score: zod.number(),
+      bm25Rank: zod.number().optional(),
+      vectorRank: zod.number().optional(),
+      isGraphExpanded: zod.boolean(),
+    }),
+  ),
+  sources: zod.array(
+    zod.object({
+      url: zod.string(),
+      excerpt: zod.string(),
+      score: zod.number(),
+      sectionHeading: zod.string().nullish(),
+    }),
+  ),
+  retrievedChunks: zod.number(),
+  stats: zod.object({
+    timings: zod.object({
+      preprocessMs: zod.number().optional(),
+      embedAndKeywordMs: zod.number(),
+      vectorMs: zod.number(),
+      graphMs: zod.number(),
+      rerankMs: zod.number(),
+      totalRetrievalMs: zod.number(),
+    }),
+    counts: zod.object({
+      keyword: zod.number(),
+      vector: zod.number(),
+      graph: zod.number(),
+      final: zod.number(),
+      expandedQueryCount: zod.number().optional(),
+    }),
+    topScore: zod.number(),
+    graphTrace: zod
+      .object({
+        seedNodes: zod.array(
+          zod.object({
+            id: zod.number(),
+            name: zod.string(),
+            type: zod.string(),
+          }),
+        ),
+        neighborNodes: zod.array(
+          zod.object({
+            id: zod.number(),
+            name: zod.string(),
+            type: zod.string(),
+          }),
+        ),
+        edges: zod.array(
+          zod.object({
+            from: zod.string(),
+            relationship: zod.string(),
+            to: zod.string(),
+            weight: zod.number(),
+          }),
+        ),
+        expandedChunkCount: zod.number(),
+      })
+      .optional(),
+  }),
+});
+
+/**
  * Creates a new conversation session for multi-turn Q&A
  * @summary Create a new conversation session
  */

@@ -116,25 +116,52 @@ export function runKbRequest<T>(
   return kbRequestQueue.run(work, signal, onQueued);
 }
 
+export type KbHeaderBag = Headers | Record<string, string | string[] | undefined>;
+
 export function isKbRateLimitError(
   error: unknown,
-): error is { status: 429; headers?: Headers | Record<string, string> } {
+): error is { status: 429; headers?: KbHeaderBag } {
   return typeof error === "object" && error !== null &&
     "status" in error && error.status === 429;
 }
 
-export function kbRetryAfterSeconds(
-  error: { headers?: Headers | Record<string, string> },
-): number {
-  const headers = error.headers;
-  const raw = headers instanceof Headers
-    ? headers.get("retry-after")
-    : headers?.["retry-after"];
-  if (raw?.trim()) {
-    const seconds = Number(raw);
-    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds);
-    const date = Date.parse(raw);
-    if (Number.isFinite(date)) return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+export function readKbHeader(
+  headers: KbHeaderBag | undefined,
+  name: string,
+): string | undefined {
+  if (!headers) return undefined;
+  if (headers instanceof Headers) return headers.get(name) ?? undefined;
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== target || value === undefined) continue;
+    return Array.isArray(value) ? value[0] : value;
   }
-  return KB_RETRY_AFTER_SECONDS;
+  return undefined;
+}
+
+export function parseKbRetryAfterMs(
+  headers: KbHeaderBag | undefined,
+  now = Date.now(),
+): number | undefined {
+  const rawMs = readKbHeader(headers, "retry-after-ms")?.trim();
+  if (rawMs) {
+    const ms = Number(rawMs);
+    if (Number.isFinite(ms) && ms >= 0) return Math.ceil(ms);
+  }
+  const raw = readKbHeader(headers, "retry-after")?.trim();
+  if (raw) {
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+    const date = Date.parse(raw);
+    if (Number.isFinite(date)) return Math.max(0, date - now);
+  }
+  return undefined;
+}
+
+export function kbRetryAfterSeconds(
+  error: { headers?: KbHeaderBag },
+  now = Date.now(),
+): number {
+  const ms = parseKbRetryAfterMs(error.headers, now);
+  return ms !== undefined ? Math.ceil(ms / 1000) : KB_RETRY_AFTER_SECONDS;
 }

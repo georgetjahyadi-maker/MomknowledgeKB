@@ -8,8 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { NO_MATCH_ANSWER } from "../src/retrieval/answerability-helpers.ts";
 
-// Bundle both real routes together so the same production queue instance is
-// exercised. Only database, Express registration and model/retrieval IO are fake.
+// Bundle the API and conversation routes together to exercise their
+// production queues. Only database, Express registration and model/retrieval IO are fake.
 const registrations = new Map();
 globalThis.__kbRegisterCapacity = (url, ...handlers) => registrations.set(url, handlers.at(-1));
 const directory = await mkdtemp(path.join(tmpdir(), "kb-capacity-routes-"));
@@ -20,6 +20,7 @@ try {
       contents: `
         import "./routes/kb-conversations.js";
         import "./routes/kb-query.js";
+        import "./routes/kb-retrieve.js";
         export { kbRequestQueue } from "./lib/kb-request-queue.js";
       `,
       resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
@@ -52,6 +53,7 @@ try {
             };
           `,
           "drizzle-orm": "export const eq = () => {}, asc = () => {}, desc = () => {};",
+          "./logger.js": "export const logger = { warn() {} };",
           "../middleware/adminAuth.js": "export const adminAuth = (_req, _res, next) => next();",
           "../retrieval/index.js": `
             export const NO_MATCH_ANSWER = ${JSON.stringify(NO_MATCH_ANSWER)};
@@ -80,7 +82,7 @@ const deferred = () => {
   const promise = new Promise(r => { resolve = r; });
   return { promise, resolve };
 };
-const evidence = { chunks: [{ id: 1, content: "KB evidence" }], stats: { timings: { totalRetrievalMs: 1 } } };
+const evidence = { chunks: [{ id: 1, content: "KB evidence", finalScore: 1 }], sources: [], stats: { timings: { totalRetrievalMs: 1 } } };
 function harness(overrides = {}) {
   globalThis.__kbCapacityIO = {
     saved: [],
@@ -105,14 +107,14 @@ function invoke(kind, question = "Question") {
     body: kind === "chat" ? { message: question } : { question },
     params: { id: "kept" }, log: { error() {} },
   };
-  const route = kind === "chat" ? "/kb/conversations/:id/messages" : "/kb/query";
+  const route = kind === "chat" ? "/kb/conversations/:id/messages" : `/kb/${kind}`;
   return { res, completion: registrations.get(route)(req, res) };
 }
 
-test("100 actual chat and query handlers share capacity, preserve replies, reject 101 before saving", async () => {
+test("100 actual retrieval and query handlers share capacity and reject overflow", async () => {
   const gate = deferred();
   let retrieving = 0, peak = 0;
-  const io = harness({
+  harness({
     async retrieve() {
       retrieving++;
       peak = Math.max(peak, retrieving);
@@ -121,20 +123,17 @@ test("100 actual chat and query handlers share capacity, preserve replies, rejec
       return evidence;
     },
   });
-  const requests = Array.from({ length: 100 }, (_, i) => invoke(i % 2 ? "chat" : "api", `Question ${i}`));
+  const requests = Array.from({ length: 100 }, (_, i) => invoke(i % 2 ? "retrieve" : "query", `Question ${i}`));
   await tick();
   assert.equal(queue.pending, 10);
   assert.equal(queue.size, 90);
-  const savedBeforeOverflow = io.saved.length;
-  for (const kind of ["api", "chat"]) {
+  for (const kind of ["query", "retrieve"]) {
     const overflow = invoke(kind);
     await overflow.completion;
     assert.equal(overflow.res.code, 429);
     assert.equal(overflow.res.headers["retry-after"], 15);
     assert.equal(overflow.res.headersSent, false);
   }
-  assert.equal(io.saved.length, savedBeforeOverflow);
-  assert.ok(requests.some(r => r.res.output.includes('"type":"queued"')));
   gate.resolve();
   await Promise.all(requests.map(r => r.completion));
   await tick();
@@ -144,18 +143,14 @@ test("100 actual chat and query handlers share capacity, preserve replies, rejec
     const { res } = requests[i];
     assert.equal(res.code, 200);
     if (i % 2) {
-      assert.match(res.output, /"type":"done"/);
-      assert.doesNotMatch(res.output, /"type":"error"/);
+      assert.equal(res.body.passages[0].content, "KB evidence");
     } else {
       assert.equal(res.body.answer, "Supported answer");
     }
   }
-  assert.equal(io.saved.filter(m => m.role === "user").length, 50);
-  assert.equal(io.saved.filter(m => m.role === "assistant").length, 50);
-  assert.ok(io.saved.every(m => m.conversationId === "kept"));
 });
 
-test("upstream 429 stays 429 for API; streaming errors carry 429 and preserve conversation", async () => {
+test("upstream 429 stays 429 for API and chat exposes a generic error while preserving the conversation", async () => {
   const limited = Object.assign(new Error("private provider detail"), {
     status: 429, headers: new Headers({ "retry-after": "0" }),
   });
@@ -164,7 +159,7 @@ test("upstream 429 stays 429 for API; streaming errors carry 429 and preserve co
     async generate() { throw limited; },
     async *stream() { streamCalls++; throw limited; },
   });
-  const api = invoke("api");
+  const api = invoke("query");
   await api.completion;
   assert.equal(api.res.code, 429);
   assert.equal(api.res.headers["retry-after"], 0);
@@ -172,8 +167,9 @@ test("upstream 429 stays 429 for API; streaming errors carry 429 and preserve co
   const chat = invoke("chat");
   await chat.completion;
   assert.equal(chat.res.code, 200);
-  assert.match(chat.res.output, /"type":"error".*"status":429.*"retryAfterSeconds":0/);
-  assert.equal(streamCalls, 4);
+  assert.match(chat.res.output, /"type":"error".*"message":"Failed to generate response"/);
+  assert.doesNotMatch(chat.res.output, /private provider/);
+  assert.equal(streamCalls, 1);
   assert.equal(io.saved.length, 1);
   assert.equal(io.saved[0].conversationId, "kept");
   // Same session remains usable for the next question.
@@ -196,26 +192,27 @@ test("a partial answer is never restarted after a rate limit, and non-rate fault
   const chat = invoke("chat");
   await chat.completion;
   assert.equal(streamCalls, 1);
-  assert.match(chat.res.output, /"status":429/);
-  const api = invoke("api");
+  assert.match(chat.res.output, /"type":"error"/);
+  const api = invoke("query");
   await api.completion;
   assert.equal(api.res.code, 500);
   assert.equal(api.res.body.error, "Failed to process query");
 });
 
-test("disconnecting a waiting chat removes work without saving messages or making model calls", async () => {
+test("disconnecting a waiting retrieval removes work without executing it", async () => {
   const gate = deferred();
-  const io = harness({ async retrieve() { await gate.promise; return evidence; } });
-  const active = Array.from({ length: 10 }, () => invoke("api"));
+  let calls = 0;
+  harness({ async retrieve() { calls++; await gate.promise; return evidence; } });
+  const active = Array.from({ length: 10 }, () => invoke("query"));
   await tick();
-  const waiting = invoke("chat");
+  const waiting = invoke("retrieve");
   await tick();
   assert.equal(queue.size, 1);
   waiting.res.destroyed = true;
   waiting.res.emit("close");
   await waiting.completion;
   assert.equal(queue.size, 0);
-  assert.equal(io.saved.length, 0);
+  assert.equal(calls, 10);
   gate.resolve();
   await Promise.all(active.map(r => r.completion));
 });

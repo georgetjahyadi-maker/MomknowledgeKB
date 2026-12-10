@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "seeds": [
+    "https://www.mom.gov.sg/employment-practices",
+    "https://www.mom.gov.sg/faq",
+    "https://www.mom.gov.sg/employment-practices/leave/annual-leave/eligibility-and-entitlement",
+    "https://www.mom.gov.sg/employment-practices/leave/sick-leave/eligibility-and-entitlement",
+    "https://www.mom.gov.sg/employment-practices/leave/sick-leave/medical-reimbursements-and-salary",
+    "https://www.mom.gov.sg/employment-practices/leave/maternity-leave/eligibility-and-entitlement",
+    "https://www.mom.gov.sg/employment-practices/central-provident-fund/cpf-contributions",
+    "https://www.mom.gov.sg/employment-practices/central-provident-fund/what-is-cpf",
+    "https://www.mom.gov.sg/employment-practices/trade-unions/about-trade-unions",
+    "https://www.mom.gov.sg/employment-practices/hr-industry-transformation-advisory-panel",
+    "https://www.mom.gov.sg/employment-practices/hours-of-work-overtime-and-rest-days",
+    "https://www.mom.gov.sg/employment-practices/employment-act/amendments-to-the-act"
+  ],
+  "scopes": [
+    {
+      "origin": "https://www.mom.gov.sg",
+      "pathPrefixes": ["/employment-practices", "/faq"],
+      "attachmentPathPrefixes": ["/-/media/mom/documents"],
+      "assetPathPrefixes": ["/-/media", "/assets", "/scripts", "/bundles"]
+    },
+    {
+      "origin": "https://mom.gov.sg",
+      "pathPrefixes": ["/employment-practices", "/faq"],
+      "attachmentPathPrefixes": ["/-/media/mom/documents"],
+      "assetPathPrefixes": ["/-/media", "/assets", "/scripts", "/bundles"]
+    }
+  ],
+  "sitemapSeeds": [
+    "https://www.mom.gov.sg/employment-practices",
+    "https://www.mom.gov.sg/faq"
+  ],
+  "maxPages": 500,
+  "maxDepth": 4,
+  "delayMs": 1000,
+  "browser": false
+}

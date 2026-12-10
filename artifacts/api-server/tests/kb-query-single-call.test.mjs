@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { EventEmitter } from "node:events";
-import { synthesizeAnswer } from "../src/retrieval/synthesizer.ts";
 import { NO_MATCH_ANSWER } from "../src/retrieval/answerability-helpers.ts";
 
 // Execute the real query handler and synthesizer with fake retrieval/model
@@ -14,11 +13,15 @@ import { NO_MATCH_ANSWER } from "../src/retrieval/answerability-helpers.ts";
 const sourceUrl = new URL("../src/routes/kb-query.ts", import.meta.url);
 const directory = await mkdtemp(path.join(tmpdir(), "kb-query-test-"));
 let registration;
+let synthesizeAnswer;
 globalThis.__registerQueryTest = (...args) => { registration = args; };
 try {
   await build({
     stdin: {
-      contents: await readFile(sourceUrl, "utf8"),
+      contents: `
+        ${await readFile(sourceUrl, "utf8")}
+        export { synthesizeAnswer } from "../retrieval/synthesizer.js";
+      `,
       resolveDir: path.dirname(fileURLToPath(sourceUrl)),
       loader: "ts",
     },
@@ -38,6 +41,18 @@ try {
           "../middleware/adminAuth.js": `
             export const adminAuth = Object.assign(() => {}, { testAuthMarker: true });
           `,
+          "../lib/logger.js": `
+            export const logger = { info() {}, warn() {}, error() {} };
+          `,
+          "./logger.js": `
+            export const logger = { info() {}, warn() {}, error() {} };
+          `,
+          "@workspace/integrations-anthropic-ai": `
+            export const anthropic = {
+              messages: { create() { throw new Error("Unexpected provider call"); } },
+            };
+            export const resolveModel = (model) => model;
+          `,
           "../retrieval/index.js": `
             export const NO_MATCH_ANSWER = ${JSON.stringify(NO_MATCH_ANSWER)};
             export const retrieve = (...args) => globalThis.__queryTest.retrieve(...args);
@@ -54,7 +69,7 @@ try {
       },
     }],
   });
-  await import(pathToFileURL(path.join(directory, "query.mjs")).href);
+  ({ synthesizeAnswer } = await import(pathToFileURL(path.join(directory, "query.mjs")).href));
 } finally {
   await rm(directory, { recursive: true, force: true });
   delete globalThis.__registerQueryTest;
@@ -82,7 +97,7 @@ async function invoke({
       if (retrievalError) throw retrievalError;
       return { chunks };
     },
-    generate(question, passages, history, model) {
+    generate(question, passages, history, model, _adapter, options) {
       return synthesizeAnswer(question, passages, history, model, {
         async generate(input) {
           calls.model.push(input);
@@ -90,7 +105,7 @@ async function invoke({
           return answer;
         },
         async *stream() { throw new Error("Query API must not stream"); },
-      });
+      }, options);
     },
   };
   const response = Object.assign(new EventEmitter(), {
@@ -164,7 +179,10 @@ test("invalid question or model fails validation without retrieval or model call
 
 test("provider failures remain technical errors, never false no-match responses", async () => {
   for (const status of [429, 503]) {
-    const error = Object.assign(new Error("Provider unavailable"), { status });
+    const error = Object.assign(
+      new Error("Provider unavailable"),
+      status === 429 ? { status, headers: { "retry-after": "0" } } : { status },
+    );
     const { response, calls } = await invoke({ error });
     assert.equal(response.code, status === 429 ? 429 : 500);
     assert.deepEqual(response.body, {
@@ -172,9 +190,14 @@ test("provider failures remain technical errors, never false no-match responses"
         ? "The knowledge base is busy. Please try again shortly."
         : "Failed to process query",
     });
-    if (status === 429) assert.equal(response.headers["retry-after"], 15);
-    assert.equal(calls.model.length, 1);
-    assert.equal(calls.errors[0][0].err, error);
+    if (status === 429) {
+      assert.equal(response.headers["retry-after"], 0);
+      assert.equal(calls.errors[0][0].status, 429);
+      assert.equal("err" in calls.errors[0][0], false);
+    } else {
+      assert.equal(calls.errors[0][0].err, error);
+    }
+    assert.equal(calls.model.length, status === 429 ? 4 : 1);
   }
 });
 

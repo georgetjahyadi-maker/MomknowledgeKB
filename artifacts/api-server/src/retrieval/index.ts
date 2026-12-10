@@ -29,20 +29,24 @@ function mergeKeywordResults(resultSets: KeywordResult[][]): KeywordResult[] {
     .map((r, idx) => ({ ...r, rank: idx + 1 }));
 }
 
+export interface RetrieveOptions {
+  keywordTopK?: number;
+  vectorTopK?: number;
+  graphMaxResults?: number;
+  finalTopN?: number;
+  allowQueryExpansion?: boolean;
+}
+
 export async function retrieve(
   query: string,
-  options: {
-    keywordTopK?: number;
-    vectorTopK?: number;
-    graphMaxResults?: number;
-    finalTopN?: number;
-  } = {}
+  options: RetrieveOptions = {}
 ): Promise<RetrievalResult> {
   const {
     keywordTopK = 20,
     vectorTopK = 20,
     graphMaxResults = 10,
     finalTopN = 6,
+    allowQueryExpansion = true,
   } = options;
 
   const totalStart = performance.now();
@@ -70,7 +74,7 @@ export async function retrieve(
   let preprocessMs: number | undefined;
   let expandedQueryCount = 0;
 
-  if (originalKeywordResults.length === 0) {
+  if (allowQueryExpansion && originalKeywordResults.length === 0) {
     const preprocessStart = performance.now();
     const preprocessResult = await preprocessQuery(query, 5000);
     preprocessMs = Math.round(performance.now() - preprocessStart);
@@ -107,6 +111,7 @@ export async function retrieve(
 
   const totalRetrievalMs = Math.round(performance.now() - totalStart);
 
+  const sourceLimit = Math.max(1, finalTopN);
   const seen = new Set<string>();
   const sources: QuerySource[] = chunks
     .filter((c) => {
@@ -114,7 +119,7 @@ export async function retrieve(
       seen.add(c.url);
       return true;
     })
-    .slice(0, 6)
+    .slice(0, sourceLimit)
     .map((c) => ({
       url: c.url,
       excerpt: c.content.substring(0, 200).replace(/\s+/g, " ").trim() + "…",

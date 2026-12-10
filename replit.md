@@ -135,6 +135,7 @@ Utility scripts package. Each script is a `.ts` file in `src/` with a correspond
 
 - `GET /api/kb/status` — Returns document/chunk/graph counts and last ingestion time
 - `POST /api/kb/query` — One-shot query: `{ question }` → `{ answer, sources, retrievedChunks }`
+- `POST /api/kb/retrieve` — Retrieval-only search (no generative model calls): `{ question, topK? }` → `{ passages, sources, retrievedChunks, stats }`
 - `POST /api/kb/conversations` — Create conversation session → `{ id, createdAt }`
 - `GET /api/kb/conversations/:id/messages` — Fetch conversation history
 - `POST /api/kb/conversations/:id/messages` — `{ message }` → SSE stream of `{type:delta|done|error}` events

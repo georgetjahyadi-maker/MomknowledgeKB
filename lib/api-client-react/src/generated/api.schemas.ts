@@ -142,6 +142,85 @@ export interface KbQueryResponse {
   retrievedChunks: number;
 }
 
+export interface KbRetrieveRequest {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  question: string;
+  /**
+   * Maximum number of ranked passages to return (defaults to 6)
+   * @minimum 1
+   * @maximum 20
+   */
+  topK?: number;
+}
+
+export interface RetrievedPassage {
+  /** @minimum 1 */
+  rank: number;
+  id: number;
+  documentId: number;
+  url: string;
+  sectionHeading: string | null;
+  content: string;
+  score: number;
+  bm25Rank?: number;
+  vectorRank?: number;
+  isGraphExpanded: boolean;
+}
+
+export interface RetrievalTimings {
+  preprocessMs?: number;
+  embedAndKeywordMs: number;
+  vectorMs: number;
+  graphMs: number;
+  rerankMs: number;
+  totalRetrievalMs: number;
+}
+
+export interface RetrievalCounts {
+  keyword: number;
+  vector: number;
+  graph: number;
+  final: number;
+  expandedQueryCount?: number;
+}
+
+export interface GraphTraceNode {
+  id: number;
+  name: string;
+  type: string;
+}
+
+export interface GraphTraceEdge {
+  from: string;
+  relationship: string;
+  to: string;
+  weight: number;
+}
+
+export interface GraphTrace {
+  seedNodes: GraphTraceNode[];
+  neighborNodes: GraphTraceNode[];
+  edges: GraphTraceEdge[];
+  expandedChunkCount: number;
+}
+
+export interface RetrievalStats {
+  timings: RetrievalTimings;
+  counts: RetrievalCounts;
+  topScore: number;
+  graphTrace?: GraphTrace;
+}
+
+export interface KbRetrieveResponse {
+  passages: RetrievedPassage[];
+  sources: QuerySource[];
+  retrievedChunks: number;
+  stats: RetrievalStats;
+}
+
 /**
  * Optional empty body for creating a new conversation
  */

@@ -1,4 +1,4 @@
-import { anthropic, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
+import { anthropic, resolveModel, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
 import { batchProcess } from "@workspace/integrations-anthropic-ai/batch";
 
 export interface ExtractedEntity {
@@ -63,7 +63,7 @@ export async function extractEntitiesFromDocuments(
     async (doc) => {
       try {
         const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
-          model: "claude-haiku-4-5",
+          model: resolveModel("claude-haiku-4-5"),
           max_tokens: 2048,
           system: SYSTEM_PROMPT,
           messages: [

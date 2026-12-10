@@ -1,4 +1,10 @@
-import { anthropic, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
+import { anthropic, resolveModel, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
+import { logger } from "../lib/logger.js";
+import { isKbRateLimitError } from "../lib/kb-request-queue.js";
+import {
+  extractSafeQuotaHeaders,
+  recordAnthropicCooldown,
+} from "../lib/anthropic-quota.js";
 
 export interface ExtractedEntity {
   name: string;
@@ -58,9 +64,10 @@ Rules:
 }
 
 export async function extractEntities(content: string, docId: number): Promise<ExtractionResult> {
+  const model = "claude-haiku-4-5";
   try {
     const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
-      model: "claude-haiku-4-5",
+      model: resolveModel(model),
       max_tokens: 2048,
       system: SYSTEM_PROMPT,
       messages: [
@@ -76,7 +83,7 @@ export async function extractEntities(content: string, docId: number): Promise<E
     const raw = block.text.trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      console.warn(`  [WARN] No JSON found for doc ${docId}`);
+      logger.warn({ docId, operation: "ingestion.extractEntities" }, "No JSON found in entity extraction output");
       return { entities: [], relationships: [] };
     }
 
@@ -94,8 +101,20 @@ export async function extractEntities(content: string, docId: number): Promise<E
 
     return { entities, relationships };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`  [WARN] Entity extraction failed for doc ${docId}: ${msg}`);
+    if (isKbRateLimitError(err)) {
+      recordAnthropicCooldown(err.headers);
+    }
+    logger.warn(
+      {
+        docId,
+        model,
+        operation: "ingestion.extractEntities",
+        ...(isKbRateLimitError(err)
+          ? { status: 429, quotaHeaders: extractSafeQuotaHeaders(err.headers) }
+          : { err }),
+      },
+      "Entity extraction failed",
+    );
     return { entities: [], relationships: [] };
   }
 }

@@ -1,4 +1,4 @@
-import { anthropic } from "@workspace/integrations-anthropic-ai";
+import { anthropic, resolveModel } from "@workspace/integrations-anthropic-ai";
 import type { RetrievedChunk } from "./types.js";
 import type { ConversationTurn } from "./synthesizer.js";
 import { assessAnswerabilityWithRetry } from "./answerability-helpers.js";
@@ -39,7 +39,7 @@ export async function assessAnswerability(
       }
       return anthropic.messages.create(
         {
-          model,
+          model: resolveModel(model),
           max_tokens: 256,
           tools: [{
             name: "submit_answerability",

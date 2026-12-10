@@ -22,7 +22,12 @@ Rules:
 5. Do not speculate or generalize beyond what the selected passages state.
 6. When a question suggests a stressful or uncertain situation (e.g. dismissal, unpaid salary, disputes), open with a brief empathetic line before the factual content. Keep it natural and grounded — avoid sounding scripted or performative.`;
 
-interface AnswerGenerationInput {
+export interface AnswerCallOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+interface AnswerGenerationInput extends AnswerCallOptions {
   question: string;
   history: ConversationTurn[];
   passages: RetrievedChunk[];
@@ -64,9 +69,8 @@ function normalizeAnswerResult(
   };
 }
 
-async function getAnthropicClient() {
-  const integration = await import("@workspace/integrations-anthropic-ai");
-  return integration.anthropic;
+async function getAnthropicIntegration() {
+  return import("@workspace/integrations-anthropic-ai");
 }
 
 function buildAnswerContext(
@@ -85,10 +89,10 @@ function buildAnswerContext(
 
 const anthropicAdapter: AnswerModelAdapter = {
   async generate(input) {
-    const anthropic = await getAnthropicClient();
+    const { anthropic, resolveModel } = await getAnthropicIntegration();
     const response = await anthropic.messages.create(
       {
-        model: input.model,
+        model: resolveModel(input.model),
         max_tokens: 600,
         system: SYSTEM_PROMPT,
         messages: [
@@ -99,7 +103,11 @@ const anthropicAdapter: AnswerModelAdapter = {
           },
         ],
       },
-      { timeout: 60_000 },
+      {
+        timeout: input.timeoutMs ?? 60_000,
+        ...(input.timeoutMs !== undefined ? { maxRetries: 0 } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      },
     );
     const textBlock = response.content.find((block) => block.type === "text");
     if (!textBlock || textBlock.type !== "text") {
@@ -109,10 +117,10 @@ const anthropicAdapter: AnswerModelAdapter = {
   },
 
   async *stream(input) {
-    const anthropic = await getAnthropicClient();
+    const { anthropic, resolveModel } = await getAnthropicIntegration();
     const stream = await anthropic.messages.create(
       {
-        model: input.model,
+        model: resolveModel(input.model),
         max_tokens: 600,
         system: SYSTEM_PROMPT,
         messages: [
@@ -168,12 +176,14 @@ export async function synthesizeAnswer(
   history: ConversationTurn[] = [],
   model: SupportedModel = DEFAULT_MODEL,
   adapter: AnswerModelAdapter = anthropicAdapter,
+  options?: AnswerCallOptions,
 ): Promise<AnswerResult> {
   const answer = await adapter.generate({
     question,
     history,
     passages: chunks,
     model,
+    ...options,
   });
   if (!answer.trim()) {
     throw new Error("Answer model returned an empty answer");
