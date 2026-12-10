@@ -4,6 +4,8 @@ import type {
   MessageCreateParamsNonStreaming,
   Tool,
 } from "@anthropic-ai/sdk/resources/messages";
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
+import { logEvent, safeError } from "@workspace/integrations-anthropic-ai/log-context";
 import { getAnthropic } from "./anthropic.js";
 
 const toolName = "submit_result";
@@ -76,12 +78,12 @@ function messageValue(message: Message): unknown {
 }
 
 export async function requestAnthropicJson<T>(
+  operation: string,
   params: MessageCreateParamsNonStreaming,
   schema: Tool.InputSchema,
   validate: (value: unknown) => T,
   signal?: AbortSignal,
 ): Promise<T> {
-  const client = await getAnthropic();
   const toolParams: MessageCreateParamsNonStreaming = {
     ...params,
     tools: [
@@ -107,7 +109,7 @@ export async function requestAnthropicJson<T>(
     let message: Message;
     try {
       // Handle quota delays here so the SDK cannot retry before Retry-After.
-      message = await client.messages.create(useTool ? toolParams : params, {
+      message = await createLoggedMessage(operation, getAnthropic, useTool ? toolParams : params, {
         signal,
         timeout: 120_000,
         maxRetries: 0,
@@ -120,6 +122,7 @@ export async function requestAnthropicJson<T>(
         error instanceof Error &&
         /\btools?\b|tool_choice|disable_parallel_tool_use/i.test(error.message)
       ) {
+        logEvent("warn", "anthropic.retry.scheduled", { operation, reason: "tool_unsupported", status });
         useTool = false;
         continue;
       }
@@ -130,7 +133,9 @@ export async function requestAnthropicJson<T>(
           (error instanceof Error && error.name.startsWith("APIConnection"))) &&
         transientRetries < 2
       ) {
-        await sleep(500 * 2 ** transientRetries++, undefined, { signal });
+        const delayMs = 500 * 2 ** transientRetries++;
+        logEvent("warn", "anthropic.retry.scheduled", { operation, reason: "transient_error", delayMs, ...safeError(error) });
+        await sleep(delayMs, undefined, { signal });
         continue;
       }
       if (status !== 429 || cooldownRetries === maxRateLimitRetries)
@@ -144,12 +149,14 @@ export async function requestAnthropicJson<T>(
       }
       cooldownRetries++;
       totalCooldownMs += delay;
+      logEvent("warn", "anthropic.retry.scheduled", { operation, reason: "rate_limit", status, delayMs: delay });
       await sleep(delay, undefined, { signal });
       continue;
     }
     try {
       return validate(messageValue(message));
     } catch (error) {
+      logEvent("warn", "anthropic.result.invalid", { operation, stopReason: message.stop_reason, ...safeError(error) });
       if (invalidResults++ > 0 || message.stop_reason === "refusal")
         throw error;
     }

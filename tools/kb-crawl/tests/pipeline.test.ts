@@ -185,6 +185,13 @@ test("crawl, offline replay and failed crawl through the CLI", async (t) => {
   const out = join(dir, "snapshot");
   const first = await cli(["crawl", "--config", configPath, "--out", out]);
   assert.equal(first.status, 0, first.output);
+  const logs = first.output.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line));
+  const runId = logs.find(row => row.event === "cli.run.started")?.runId;
+  assert.ok(runId);
+  const graphCalls = logs.filter(row => row.operation === "crawl.graph_extract");
+  assert.ok(graphCalls.length > 0);
+  assert.ok(graphCalls.every(row => row.runId === runId && row.entrypoint === "kb:crawl crawl" && row.chunkId));
+  assert.ok(graphCalls.some(row => row.event === "anthropic.attempt.finished" && row.status === 200));
   assert.equal(requests.filter((path) => path === "/second").length, 1);
   const diagnostics = await readFile(
     join(out + ".capture", "diagnostics.json"),

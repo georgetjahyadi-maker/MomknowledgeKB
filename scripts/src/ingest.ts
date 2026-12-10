@@ -1,3 +1,4 @@
+import { logCliRun, logStage } from "@workspace/integrations-anthropic-ai/log-context";
 import crypto from "crypto";
 import { db } from "@workspace/db";
 import {
@@ -334,7 +335,7 @@ async function main() {
     }
 
     console.log("\nStep 4: Extracting entities and relationships...");
-    const extractionResults = await extractEntitiesFromDocuments(newDocs);
+    const extractionResults = await logStage("graph.extract", () => extractEntitiesFromDocuments(newDocs), { documents: newDocs.length });
 
     console.log("\nStep 5: Building knowledge graph...");
     const currentRunNodeMap = new Map<string, number>();
@@ -403,7 +404,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+logCliRun("scripts.ingest", main).catch((err) => {
   console.error("Ingestion failed:", err);
   process.exit(1);
 });

@@ -1,3 +1,4 @@
+import { logEvent, safeError, safeSourceUrl, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
 import { execFile } from "child_process";
 import { promises as fs } from "fs";
 import os from "os";
@@ -74,11 +75,11 @@ export async function extractTextViaVision(
     ];
 
     try {
-      const result = await createVisionMessage({
+      const result = await withLogContext({ sourceUrl: safeSourceUrl(pdfUrl), pageStart: batchStart, pageEnd: batchEnd }, () => createVisionMessage({
         model,
         maxTokens: 2048,
         contentBlocks,
-      });
+      }));
 
       if (result.text) {
         textParts.push(result.text);
@@ -87,17 +88,16 @@ export async function extractTextViaVision(
       if (isKbRateLimitError(err)) {
         recordAnthropicCooldown(err.headers);
       }
-      logger.warn(
+      logEvent("warn", "ingestion.ocr.failed",
         {
-          pdfUrl,
+          sourceUrl: safeSourceUrl(pdfUrl),
           model,
           batch: bi + 1,
           operation: "ingestion.extractTextViaVision",
           ...(isKbRateLimitError(err)
             ? { status: 429, quotaHeaders: extractSafeQuotaHeaders(err.headers) }
-            : { err }),
+            : safeError(err)),
         },
-        "Vision extraction failed for PDF batch",
       );
     }
   }

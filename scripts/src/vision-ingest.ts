@@ -1,3 +1,4 @@
+import { logCliRun, logStage } from "@workspace/integrations-anthropic-ai/log-context";
 import crypto from "crypto";
 import { db } from "@workspace/db";
 import {
@@ -279,7 +280,6 @@ async function main() {
     }
 
     console.log(`  Extracted: ${extracted.text.length} chars across ${extracted.pageCount} page(s)`);
-    console.log(`  Preview: ${extracted.text.slice(0, 150).replace(/\s+/g, " ")}...`);
 
     const title = derivePdfTitle(url);
     const result = await upsertPdfDocument(url, title, extracted.text, extracted.pageCount);
@@ -319,7 +319,7 @@ async function main() {
   }
 
   console.log(`\nStep 2: Extracting entities from ${ingestedDocs.length} new document(s)...`);
-  const extractionResults = await extractEntitiesFromDocuments(ingestedDocs);
+  const extractionResults = await logStage("graph.extract", () => extractEntitiesFromDocuments(ingestedDocs), { documents: ingestedDocs.length });
 
   console.log("\nStep 3: Building knowledge graph...");
   const currentRunNodeMap = new Map<string, number>();
@@ -369,7 +369,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => {
+logCliRun("scripts.vision-ingest", main).catch((err) => {
   console.error("Vision ingestion failed:", err);
   process.exit(1);
 });

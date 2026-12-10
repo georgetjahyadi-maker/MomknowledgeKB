@@ -152,6 +152,7 @@ export async function extractGraphChunk(
   chunk: GraphChunk,
 ): Promise<GraphExtraction> {
   return requestAnthropicJson(
+    "crawl.graph_extract",
     {
       model: getGraphExtractionMetadata().model,
       max_tokens: 4096,

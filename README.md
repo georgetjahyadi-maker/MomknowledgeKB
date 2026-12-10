@@ -58,7 +58,8 @@ Required to use `/admin` and endpoints guarded by `adminAuth` (`/api/kb/query`, 
 
 | Variable | Scope | Description |
 | --- | --- | --- |
-| `LOG_LEVEL` | API Server | Pino log level (default: `info`). |
+| `LOG_LEVEL` | API Server / CLI | Minimum log level (default: `info`). |
+| `ANTHROPIC_LOG_PAYLOADS` | API Server / CLI | Set to `true` to log Anthropic request, response, and provider error text. Defaults to off. |
 | `NODE_ENV` | API Server | `development` enables `pino-pretty` formatting; `production` outputs structured JSON. |
 | `LLM_SONNET_MODEL` | API Server / Scripts | Optional override for logical model `claude-sonnet-4-6` (e.g. `anthropic/claude-sonnet-4.6` on OpenRouter). |
 | `LLM_HAIKU_MODEL` | API Server / Scripts | Optional override for logical model `claude-haiku-4-5` (e.g. `anthropic/claude-haiku-4.5` on OpenRouter). |
@@ -67,6 +68,12 @@ Required to use `/admin` and endpoints guarded by `adminAuth` (`/api/kb/query`, 
 | `KB_CRAWL_CHROMIUM_PATH` | CLI (`tools/kb-crawl`) | Optional Chromium executable path for the standalone `pnpm kb:crawl` CLI. |
 
 ---
+
+## Investigating Anthropic errors
+
+Search for `anthropic.attempt.finished` with `status=401` or `status=429`. Use its `callId` to find the start, terminal outcome, and other HTTP attempts for that SDK call. The records carry the API route and request ID, job and item IDs, or CLI command and run ID. The attempt includes the provider request ID, endpoint hostname, auth mode, and any returned retry or quota headers. Local queue and cooldown events can explain a 429 with no matching provider attempt.
+
+The API uses Pino and the CLI writes JSON events to stderr. Set `ANTHROPIC_LOG_PAYLOADS=true` in the process environment to add prompt and response text, including chat history and document excerpts. Provider error text is attached to the failed attempt when available. Text is capped at 64 KiB per payload and attachment blocks log metadata only.
 
 ## Local Setup & Quick Start
 

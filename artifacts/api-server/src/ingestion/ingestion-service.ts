@@ -1,3 +1,4 @@
+import { logEvent, safeSourceUrl, safeError, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
 import crypto from "crypto";
 import pg from "pg";
 import { db as defaultDb, pool as defaultPool } from "@workspace/db";
@@ -585,6 +586,7 @@ export async function ingestSingleUrl(
         text = pdfResult.text;
         pageCount = pdfResult.pageCount;
       } else {
+        logEvent("info", "ingestion.pdf.ocr_fallback", { sourceUrl: safeSourceUrl(url) });
         const visionResult = await extractTextViaVision(buffer, url);
         if (visionResult) {
           text = visionResult.text;
@@ -658,6 +660,8 @@ export async function runIngestion(
     .returning({ id: kbIngestionRunsTable.id });
 
   const runId = inserted.id;
+  const started = performance.now();
+  logEvent("info", "ingestion.run.started", { runId, sourceId, urlCount: urls.length });
 
   onEvent({ type: "start", url: "", totalUrls: urls.length });
 
@@ -669,13 +673,18 @@ export async function runIngestion(
       const url = urls[i];
       onEvent({ type: "downloading", url, processedUrls: i, totalUrls: urls.length });
 
-      const success = await ingestSingleUrl(url, (evt) => {
+      const itemStarted = performance.now();
+      const sourceUrl = safeSourceUrl(url);
+      let phase: string = "downloading";
+      const success = await withLogContext({ runId, sourceId, sourceUrl }, () => ingestSingleUrl(url, (evt) => {
+        if (evt.type !== "failed" && evt.type !== "done") phase = evt.type;
         if (evt.type === "done" && evt.chunkCount !== undefined) {
           chunksCreated += evt.chunkCount;
           docsIngested++;
         }
         onEvent({ ...evt, processedUrls: i + 1, totalUrls: urls.length });
-      }, sourceId);
+      }, sourceId));
+      logEvent(success ? "info" : "warn", "ingestion.item.finished", { runId, sourceId, sourceUrl, phase, outcome: success ? "success" : "failed", durationMs: Math.round(performance.now() - itemStarted) });
 
       if (success) {
         await db
@@ -705,6 +714,7 @@ export async function runIngestion(
       })
       .where(eq(kbIngestionRunsTable.id, runId));
 
+    logEvent("info", "ingestion.run.finished", { runId, sourceId, docsIngested, chunksCreated, failed: urls.length - docsIngested, durationMs: Math.round(performance.now() - started) });
     onEvent({ type: "complete", url: "", processedUrls: urls.length, totalUrls: urls.length });
   } catch (err) {
     await db
@@ -831,8 +841,7 @@ export async function ingestUploadedFiles(
   try {
     await runCrossDocumentRelationshipPass();
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[WARN] Cross-document relationship pass failed after upload: ${msg}`);
+    logEvent("warn", "ingestion.upload.graph_failed", safeError(err));
   }
 
   onEvent({ type: "complete", url: "", processedUrls: files.length, totalUrls: files.length });

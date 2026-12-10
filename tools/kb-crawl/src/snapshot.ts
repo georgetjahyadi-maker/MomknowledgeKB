@@ -1,3 +1,4 @@
+import { logEvent, logStage, safeSourceUrl, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
 import { createHash, type Hash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
@@ -369,14 +370,14 @@ async function populateSnapshot(
           validate,
           async () => {
             try {
-              return await extractAttachmentData(
+              return await withLogContext({ sourceUrl: safeSourceUrl(page.url) }, () => extractAttachmentData(
                 type,
                 bytes,
                 page.contentType,
                 AbortSignal.timeout(45 * 60_000),
                 analysis.result,
                 page.sha256,
-              );
+              ));
             } catch (error) {
               if (error instanceof InvalidAttachment)
                 return { warning: error.message };
@@ -385,6 +386,7 @@ async function populateSnapshot(
           },
         );
         if ("warning" in extracted) {
+          logEvent("warn", "crawl.attachment.skipped", { sourceUrl: safeSourceUrl(page.url), reason: "invalid_attachment" });
           attachments.push({
             url: page.url,
             file: page.file,
@@ -507,11 +509,7 @@ async function populateSnapshot(
       count: chunkIds.size,
     };
     counts.embeddings = chunkIds.size;
-    const graph = await buildGraph(
-      graphChunks,
-      analysis.embed,
-      analysis.extract,
-    );
+    const graph = await logStage("snapshot.graph", () => buildGraph(graphChunks, analysis.embed, analysis.extract), { chunks: graphChunks.length });
     graphModel = analysis.graphModel;
     for (const [key, rows] of Object.entries({
       graph_nodes: graph.nodes,
@@ -551,6 +549,7 @@ async function populateSnapshot(
     `${JSON.stringify(manifest, null, 2)}\n`,
   );
   await verifyFile(join(stage, "manifest.json"), manifestDigest);
+  logEvent("info", "snapshot.prepared", { counts, captureVersion: capture.version });
 }
 
 export async function buildSnapshot(
@@ -573,10 +572,10 @@ export async function buildSnapshot(
   }
   try {
     await requireMissing(target);
-    await options.acquire?.();
+    if (options.acquire) await logStage("crawl.acquire", options.acquire);
     const stage = await mkdtemp(join(parent, `.${basename(target)}.stage-`));
     try {
-      await populateSnapshot(resolve(input), stage, options.prepare === true);
+      await logStage("snapshot.build", () => populateSnapshot(resolve(input), stage, options.prepare === true), { prepare: options.prepare === true });
       await requireMissing(target);
       await rename(stage, target);
     } finally {

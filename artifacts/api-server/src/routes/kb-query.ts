@@ -1,3 +1,4 @@
+import { safeError } from "@workspace/integrations-anthropic-ai/log-context";
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import { retrieve, synthesizeAnswer, NO_MATCH_ANSWER } from "../retrieval/index.js";
@@ -85,7 +86,7 @@ router.post("/kb/query", adminAuth, async (req, res) => {
       res.setHeader("Retry-After", retryAfterSeconds);
       res.status(429).json({ error: "The knowledge base is busy. Please try again shortly." });
     } else {
-      req.log.error({ err }, "Query failed");
+      req.log.error(safeError(err), "Query failed");
       res.status(500).json({ error: "Failed to process query" });
     }
   } finally {

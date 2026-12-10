@@ -1,3 +1,4 @@
+import { logCliRun, logStage } from "@workspace/integrations-anthropic-ai/log-context";
 import { db } from "@workspace/db";
 import {
   kbDocumentsTable,
@@ -169,7 +170,7 @@ async function main() {
 
   console.log("\nStep 2: Extracting entities and relationships...");
   const docsForExtraction = docs.map((d) => ({ id: d.id, content: d.content!, url: d.url!, isNew: true }));
-  const extractionResults = await extractEntitiesFromDocuments(docsForExtraction);
+  const extractionResults = await logStage("graph.extract", () => extractEntitiesFromDocuments(docsForExtraction), { documents: docsForExtraction.length });
 
   console.log("\nStep 3: Building knowledge graph...");
   for (const [docId, extraction] of extractionResults) {
@@ -215,7 +216,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => {
+logCliRun("scripts.process-chunks", main).catch((err) => {
   console.error("Processing failed:", err);
   process.exit(1);
 });

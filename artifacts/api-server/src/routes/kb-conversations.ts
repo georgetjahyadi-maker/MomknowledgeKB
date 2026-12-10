@@ -1,3 +1,4 @@
+import { bindLogContext, logEvent, safeError } from "@workspace/integrations-anthropic-ai/log-context";
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
 import PQueue from "p-queue";
@@ -46,7 +47,9 @@ async function streamWithRetry(
 ): Promise<void> {
   // The SDK retries establishment failures up to five times. Never restart
   // iteration after streaming has begun: that could duplicate partial text.
-  await llmQueue.add(async () => {
+  const queuedAt = performance.now();
+  await llmQueue.add(bindLogContext(async () => {
+    logEvent("info", "kb.chat.queue.started", { queueWaitMs: Math.round(performance.now() - queuedAt) });
     for await (const delta of synthesizeAnswerStream(
       message,
       supportingChunks,
@@ -55,7 +58,7 @@ async function streamWithRetry(
     )) {
       onDelta(delta);
     }
-  });
+  }));
 }
 
 const MessageBodySchema = z.object({
@@ -251,7 +254,7 @@ router.post(
       });
       res.end();
     } catch (err) {
-      req.log.error({ err }, "Conversation message failed");
+      logEvent("error", "kb.chat.stream.failed", { conversationId: id, ...safeError(err) });
       sendEvent({ type: "error", message: "Failed to generate response" });
       res.end();
     }

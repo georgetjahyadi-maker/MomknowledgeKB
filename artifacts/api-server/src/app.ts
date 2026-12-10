@@ -1,3 +1,5 @@
+import { withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
+import { randomUUID } from "node:crypto";
 import express, { type Express } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
@@ -13,6 +15,7 @@ handlePoolErrors(pool, logger);
 app.use(
   pinoHttp({
     logger,
+    genReqId: () => randomUUID(),
     serializers: {
       req(req) {
         return {
@@ -29,6 +32,12 @@ app.use(
     },
   }),
 );
+app.use((req, _res, next) => {
+  withLogContext({ requestId: req.id, entrypoint: "api" }, next, req.log, () => ({
+    method: req.method,
+    route: typeof req.route?.path === "string" ? `/api${req.route.path}` : undefined,
+  }));
+});
 app.use(cors());
 // A full FAQ selection exceeds Express's default 100 KB JSON limit.
 // Restrict the larger allowance to the persisted-job submission endpoint.

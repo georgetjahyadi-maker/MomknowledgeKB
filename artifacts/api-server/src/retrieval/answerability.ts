@@ -1,3 +1,4 @@
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import { anthropic, resolveModel } from "@workspace/integrations-anthropic-ai";
 import type { RetrievedChunk } from "./types.js";
 import type { ConversationTurn } from "./synthesizer.js";
@@ -37,7 +38,7 @@ export async function assessAnswerability(
       if (attempt > 0) {
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      return anthropic.messages.create(
+      return createLoggedMessage("kb.query.answerability", () => anthropic,
         {
           model: resolveModel(model),
           max_tokens: 256,

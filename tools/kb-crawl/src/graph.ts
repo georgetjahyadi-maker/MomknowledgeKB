@@ -1,3 +1,4 @@
+import { withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
 import { createHash } from "node:crypto";
 import {
   extractGraphChunk,
@@ -139,7 +140,7 @@ export async function buildGraph(
   for (const chunk of orderedChunks) {
     let result;
     try {
-      result = validateGraphExtraction(await extract(chunk));
+      result = validateGraphExtraction(await withLogContext({ chunkId: chunk.id, documentId: chunk.documentId }, () => extract(chunk)));
     } catch (cause) {
       throw new Error(`Graph extraction failed for chunk ${chunk.id}`, { cause });
     }

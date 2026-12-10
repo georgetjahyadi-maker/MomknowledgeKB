@@ -1,3 +1,4 @@
+import { withLogContext, safeError } from "@workspace/integrations-anthropic-ai/log-context";
 import crypto from "node:crypto";
 import { pool } from "@workspace/db";
 import type pg from "pg";
@@ -171,6 +172,7 @@ export async function processJobBatch(): Promise<boolean> {
         .finally(() => { heartbeatFlight = undefined; });
     }, JOB_HEARTBEAT_MS);
     heartbeat.unref();
+    const batchStarted = performance.now();
     const { rows: items } = await client.query<ItemRow>(
       "SELECT * FROM kb_job_items WHERE job_id=$1 AND kind=$2 AND status='queued' ORDER BY id LIMIT $3",
       [job.id, stageKind(job), JOB_BATCH_SIZE],
@@ -182,15 +184,20 @@ export async function processJobBatch(): Promise<boolean> {
       await client.query(
         "UPDATE kb_job_items SET status='running',phase='starting',attempts=attempts+1,error=NULL,updated_at=now() WHERE id=$1", [item.id],
       );
+      const itemStarted = performance.now();
+      const itemContext = { entrypoint: "kb.job", jobId: job.id, itemId: item.id, jobKind: job.kind };
       await client.query("BEGIN");
       try {
-        const result = await runItem(client, job, item, check, p => { currentPhase = p; });
+        const selectedJob = job;
+        const result = await withLogContext(itemContext, () =>
+          runItem(client, selectedJob, item, check, p => { currentPhase = p; }), logger);
         await checkControl();
         await client.query(
           `UPDATE kb_job_items SET status='completed',phase='completed',document_id=COALESCE($2,document_id),
            result=$3,error=NULL,updated_at=now() WHERE id=$1`, [item.id, result.documentId ?? null, JSON.stringify(result.result ?? null)],
         );
         await client.query("COMMIT"); // Content and its checkpoint commit together.
+        logger.info({ ...itemContext, phase: currentPhase, durationMs: Math.round(performance.now() - itemStarted) }, "KB job item completed");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
         if (error instanceof JobCancelledError || interruption || isRecoverableDatabaseError(error)) throw error;
@@ -198,7 +205,7 @@ export async function processJobBatch(): Promise<boolean> {
           "UPDATE kb_job_items SET status='failed',phase='failed',error=$2,updated_at=now() WHERE id=$1",
           [item.id, error instanceof Error ? error.message.slice(0, 1000) : "Processing failed"],
         );
-        logger.warn({ jobId: job.id, itemId: item.id, err: error }, "KB job item failed");
+        logger.warn({ ...itemContext, phase: currentPhase, durationMs: Math.round(performance.now() - itemStarted), ...safeError(error) }, "KB job item failed");
       }
       currentItem = undefined;
     }
@@ -217,6 +224,7 @@ export async function processJobBatch(): Promise<boolean> {
     } else {
       await advanceStage(client, job);
     }
+    logger.info({ jobId: job.id, pending: counts.pending, failed: counts.failed, itemCount: items.length, durationMs: Math.round(performance.now() - batchStarted) }, "KB job batch finished");
     return true;
   } catch (error) {
     // Use a fresh connection only for fenced job metadata, NEVER for content.

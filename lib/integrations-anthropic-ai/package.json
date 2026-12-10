@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./batch": "./src/batch/index.ts"
+    "./batch": "./src/batch/index.ts",
+    "./log-context": "./src/log-context.ts",
+    "./observability": "./src/observability.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.78.0",

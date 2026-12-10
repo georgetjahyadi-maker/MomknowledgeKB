@@ -1,3 +1,4 @@
+import { logEvent, safeError, safeSourceUrl, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
 /**
  * Vision-based text extraction for image-only PDFs.
  *
@@ -75,18 +76,17 @@ export async function extractTextViaVision(
     ];
 
     try {
-      const result = await createVisionMessage({
+      const result = await withLogContext({ sourceUrl: safeSourceUrl(pdfUrl), pageStart: batchStart, pageEnd: batchEnd }, () => createVisionMessage({
         model: "claude-sonnet-4-6",
         maxTokens: 2048,
         contentBlocks,
-      });
+      }));
 
       if (result.text) {
         textParts.push(result.text);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`    [WARN] Extraction failed for batch ${bi + 1}: ${msg}`);
+      logEvent("warn", "ingestion.ocr.failed", { sourceUrl: safeSourceUrl(pdfUrl), pageStart: batchStart, pageEnd: batchEnd, ...safeError(err) });
     }
   }
 

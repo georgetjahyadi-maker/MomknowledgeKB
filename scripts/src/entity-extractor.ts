@@ -1,3 +1,5 @@
+import { logEvent, safeError, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import { anthropic, resolveModel, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
 import { batchProcess } from "@workspace/integrations-anthropic-ai/batch";
 
@@ -62,14 +64,16 @@ export async function extractEntitiesFromDocuments(
     documents,
     async (doc) => {
       try {
-        const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
-          model: resolveModel("claude-haiku-4-5"),
-          max_tokens: 2048,
-          system: SYSTEM_PROMPT,
-          messages: [
-            { role: "user", content: USER_PROMPT_TEMPLATE(doc.content) },
-          ],
-        }));
+        const message = await withLogContext({ documentId: doc.id }, () =>
+          runBackgroundClaudeCall(() => createLoggedMessage("script.ingestion.extract_entities", () => anthropic, {
+              model: resolveModel("claude-haiku-4-5"),
+              max_tokens: 2048,
+              system: SYSTEM_PROMPT,
+              messages: [
+                { role: "user", content: USER_PROMPT_TEMPLATE(doc.content) },
+              ],
+          })),
+        );
 
         const block = message.content[0];
         if (block.type !== "text") {
@@ -80,7 +84,7 @@ export async function extractEntitiesFromDocuments(
         const raw = block.text.trim();
         const jsonMatch = raw.match(/\{[\s\S]*\}/);
         if (!jsonMatch) {
-          console.warn(`  [WARN] No JSON found for doc ${doc.id}`);
+          logEvent("warn", "ingestion.entity_extraction.invalid_output", { documentId: doc.id, reason: "missing_json" });
           results.set(doc.id, { entities: [], relationships: [] });
           return;
         }
@@ -94,12 +98,9 @@ export async function extractEntitiesFromDocuments(
         );
 
         results.set(doc.id, { entities, relationships });
-        console.log(
-          `  [OK] Doc ${doc.id}: ${entities.length} entities, ${relationships.length} relationships`
-        );
+        logEvent("info", "ingestion.entity_extraction.finished", { documentId: doc.id, entities: entities.length, relationships: relationships.length });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`  [WARN] Entity extraction failed for doc ${doc.id}: ${msg}`);
+        logEvent("warn", "ingestion.entity_extraction.failed", { documentId: doc.id, ...safeError(err) });
         results.set(doc.id, { entities: [], relationships: [] });
       }
     },

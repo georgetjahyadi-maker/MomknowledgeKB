@@ -1,3 +1,4 @@
+import { logEvent } from "@workspace/integrations-anthropic-ai/log-context";
 import { embedQuery } from "./query-embedder.js";
 import { keywordSearch, type KeywordResult } from "./keyword-retrieval.js";
 import { vectorSearch } from "./vector-retrieval.js";
@@ -147,5 +148,6 @@ export async function retrieve(
     graphTrace,
   };
 
+  logEvent("info", "kb.retrieval.finished", { timings: stats.timings, counts: stats.counts });
   return { chunks, sources, stats };
 }

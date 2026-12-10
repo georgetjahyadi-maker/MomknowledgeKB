@@ -1,3 +1,4 @@
+import { logEvent, safeSourceUrl, safeError } from "@workspace/integrations-anthropic-ai/log-context";
 import axios from "axios";
 import * as cheerio from "cheerio";
 
@@ -83,6 +84,9 @@ export async function crawlPages(
   const queue: Array<{ url: string; depth: number }> = [{ url: startUrl, depth: 0 }];
   const pdfUrls: string[] = [];
   let processedCount = 0;
+  let failures = 0;
+  const started = performance.now();
+  logEvent("info", "crawl.discovery.started", { sourceUrl: startUrl });
 
   const headers = {
     "User-Agent": "Mozilla/5.0 (compatible; KnowledgeBaseBot/1.0; +https://replit.com)",
@@ -141,11 +145,12 @@ export async function crawlPages(
         processedCount++;
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`  [WARN] Failed to crawl ${url}: ${msg}`);
+      failures++;
+      logEvent("warn", "crawl.page.failed", { sourceUrl: safeSourceUrl(url), depth, ...safeError(err) });
     }
   }
 
+  logEvent("info", "crawl.discovery.finished", { visited: visited.size, pageCount: processedCount, pdfCount: pdfUrls.length, failures, durationMs: Math.round(performance.now() - started) });
   return pdfUrls;
 }
 
@@ -161,8 +166,7 @@ export async function downloadPdf(url: string): Promise<Buffer | null> {
     });
     return Buffer.from(response.data as ArrayBuffer);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`  [WARN] Failed to download PDF ${url}: ${msg}`);
+    logEvent("warn", "crawl.pdf.download_failed", { sourceUrl: safeSourceUrl(url), ...safeError(err) });
     return null;
   }
 }

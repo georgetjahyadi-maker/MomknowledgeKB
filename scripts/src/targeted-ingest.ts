@@ -1,3 +1,5 @@
+import { logCliRun, logEvent, safeError, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import crypto from "crypto";
 import axios from "axios";
 import * as cheerio from "cheerio";
@@ -136,11 +138,13 @@ Return a JSON object with:
 
 Return only valid JSON, no markdown.`;
 
-  const response = await runBackgroundClaudeCall(() => client.messages.create({
-    model: resolveModel("claude-haiku-4-5"),
-    max_tokens: 1024,
-    messages: [{ role: "user", content: prompt }],
-  }));
+  const response = await withLogContext({ documentId: docId }, () =>
+    runBackgroundClaudeCall(() => createLoggedMessage("script.targeted_ingest.extract_entities", () => client, {
+        model: resolveModel("claude-haiku-4-5"),
+        max_tokens: 1024,
+        messages: [{ role: "user", content: prompt }],
+    })),
+  );
 
   const text = response.content[0].type === "text" ? response.content[0].text : "";
   let parsed: { entities: Array<{ name: string; type: string }>; relations: EntityRelation[] };
@@ -266,4 +270,6 @@ async function main() {
   console.log(`Total: ${docCount} docs, ${chunkCount} chunks, ${nodeCount} nodes, ${edgeCount} edges`);
 }
 
-main().catch(console.error);
+logCliRun("scripts.targeted-ingest", main).catch(error => {
+  logEvent("error", "ingestion.targeted.failed", safeError(error));
+});

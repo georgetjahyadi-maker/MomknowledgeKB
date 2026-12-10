@@ -1,3 +1,4 @@
+import { bindLogContext } from "./log-context.js";
 import pLimit from "p-limit";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -8,7 +9,7 @@ const GAP_MS = 500;
 let nextStartAt = 0;
 
 export function runBackgroundClaudeCall<T>(call: () => Promise<T>): Promise<T> {
-  return limit(async () => {
+  return limit(bindLogContext(async () => {
     const waitMs = nextStartAt - Date.now();
     if (waitMs > 0) await delay(waitMs);
     try {
@@ -17,5 +18,5 @@ export function runBackgroundClaudeCall<T>(call: () => Promise<T>): Promise<T> {
       // A failed call must also leave a gap before the next queued call.
       nextStartAt = Date.now() + GAP_MS;
     }
-  });
+  }));
 }

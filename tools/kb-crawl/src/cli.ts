@@ -1,3 +1,4 @@
+import { logCliRun, safeError } from "@workspace/integrations-anthropic-ai/log-context";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { buildSnapshot } from "./snapshot.js";
@@ -85,11 +86,20 @@ async function main([command, ...args]: string[]): Promise<void> {
   throw new Error(usage);
 }
 
-main(process.argv.slice(2)).catch((error: unknown) => {
+const args = process.argv.slice(2);
+const command = args[0];
+const isHelp = args.slice(1).some(arg => arg === "--help" || arg === "-h");
+const run = !isHelp && (command === "crawl" || command === "build")
+  ? logCliRun(`kb:crawl ${command}`, () => main(args))
+  : main(args);
+
+run.catch((error: unknown) => {
   const messages: string[] = [];
   let cause = error;
   while (cause instanceof Error) {
-    messages.push(cause.message);
+    const details = safeError(cause);
+    messages.push(details.status !== undefined || /^API(Connection|UserAbort)/.test(cause.name)
+      ? `${details.errorType}${details.status ? ` (${details.status})` : ""}` : cause.message);
     cause = cause.cause;
   }
   const message = messages.join("\n") || String(error);

@@ -1,3 +1,4 @@
+import { logEvent, safeError, safeSourceUrl } from "@workspace/integrations-anthropic-ai/log-context";
 import axios, { type AxiosResponseHeaders, type RawAxiosResponseHeaders } from "axios";
 import { setTimeout as sleep } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
@@ -107,15 +108,19 @@ export class CrawlFetcher {
 
   private async retry(url: URL, delayMs: number, kind: FetchKind): Promise<FetchResult> {
     for (let attempt = 0; ; attempt++) {
+      const delay = 500 * 2 ** attempt;
+      const fields = { sourceUrl: safeSourceUrl(url.href), kind, attempt: attempt + 1, delayMs: delay };
       try {
         const result = await this.request(url, delayMs, kind);
         if (!RETRY_STATUSES.has(result.status) || attempt === RETRY_COUNT ||
             retryAfter(result.headers["retry-after"]) > RETRY_AFTER_CAP) return result;
+        logEvent("warn", "crawl.fetch.retry_scheduled", { ...fields, status: result.status });
       } catch (error) {
         if (attempt === RETRY_COUNT || this.signal.aborted || !axios.isAxiosError(error) ||
             !RETRY_CODES.has(error.code ?? "")) throw error;
+        logEvent("warn", "crawl.fetch.retry_scheduled", { ...fields, ...safeError(error) });
       }
-      await sleep(500 * 2 ** attempt, undefined, { signal: this.signal });
+      await sleep(delay, undefined, { signal: this.signal });
     }
   }
 

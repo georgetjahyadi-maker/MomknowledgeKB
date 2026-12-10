@@ -1,3 +1,5 @@
+import { logCliRun, logEvent, safeError, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import { db } from "@workspace/db";
 import {
   kbDocumentsTable,
@@ -60,12 +62,14 @@ Rules:
 - All entity names used in relationships must also be in the entities array`;
 
 async function extractForDoc(docId: number, content: string): Promise<{ entities: ExtractedEntity[]; relationships: ExtractedRelationship[] }> {
-  const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
-    model: resolveModel("claude-haiku-4-5"),
-    max_tokens: 2048,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: USER_PROMPT_TEMPLATE(content) }],
-  }));
+  const message = await withLogContext({ documentId: docId }, () =>
+    runBackgroundClaudeCall(() => createLoggedMessage("script.extract_entities", () => anthropic, {
+        model: resolveModel("claude-haiku-4-5"),
+        max_tokens: 2048,
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content: USER_PROMPT_TEMPLATE(content) }],
+    })),
+  );
 
   const block = message.content[0];
   if (block.type !== "text") return { entities: [], relationships: [] };
@@ -210,8 +214,7 @@ async function main() {
 
       console.log(`${entities.length} entities, ${relationships.length} rels`);
     } catch (err) {
-      const msg = err instanceof Error ? (err.stack ?? err.message) : String(err);
-      console.log(`ERROR: ${msg}`);
+      logEvent("warn", "ingestion.entity_extraction.failed", { documentId: doc.id, ...safeError(err) });
     }
   }
 
@@ -227,7 +230,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => {
+logCliRun("scripts.extract-entities", main).catch((err) => {
   console.error("Entity extraction failed:", err);
   process.exit(1);
 });

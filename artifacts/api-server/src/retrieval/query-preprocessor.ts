@@ -1,3 +1,5 @@
+import { logEvent, safeError } from "@workspace/integrations-anthropic-ai/log-context";
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import { anthropic, resolveModel } from "@workspace/integrations-anthropic-ai";
 import { logger } from "../lib/logger.js";
 import { isKbRateLimitError } from "../lib/kb-request-queue.js";
@@ -36,7 +38,7 @@ export async function preprocessQuery(
   }
 
   try {
-    const response = await anthropic.messages.create({
+    const response = await createLoggedMessage("kb.query.preprocess", () => anthropic, {
       model: resolveModel(model),
       max_tokens: 150,
       system: SYSTEM_PROMPT,
@@ -80,6 +82,8 @@ export async function preprocessQuery(
         },
         "Query expansion rate-limited; skipping expansion",
       );
+    } else {
+      logEvent("warn", "kb.query.expansion.skipped", { model, ...safeError(err) });
     }
     return null;
   }

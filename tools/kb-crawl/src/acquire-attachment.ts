@@ -1,3 +1,4 @@
+import { logEvent, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -99,7 +100,8 @@ async function extractPdfViaVision(
         return pages;
       };
       const transcribe = () =>
-        requestAnthropicJson(
+        withLogContext({ attachmentDigest: digest, pageStart: start + 1, pageEnd: start + batch.length }, () => requestAnthropicJson(
+          "crawl.attachment_ocr",
           {
             model,
             max_tokens: 16384,
@@ -117,7 +119,7 @@ async function extractPdfViaVision(
           },
           validate,
           signal,
-        );
+        ));
       const pages = memo
         ? await memo(
             ["ocr-v1", digest, model, start, batch.length],
@@ -163,6 +165,7 @@ async function extractPdf(
     );
   if (hasBodyText) return { text: nativeText, pageCount };
   signal.throwIfAborted();
+  logEvent("info", "crawl.pdf.ocr_fallback", { attachmentDigest: digest, pageCount });
   return extractPdfViaVision(bytes, signal, memo, digest);
 }
 

@@ -195,7 +195,7 @@ test("provider failures remain technical errors, never false no-match responses"
       assert.equal(calls.errors[0][0].status, 429);
       assert.equal("err" in calls.errors[0][0], false);
     } else {
-      assert.equal(calls.errors[0][0].err, error);
+      assert.deepEqual(calls.errors[0][0], { errorType: "Error", status });
     }
     assert.equal(calls.model.length, status === 429 ? 4 : 1);
   }

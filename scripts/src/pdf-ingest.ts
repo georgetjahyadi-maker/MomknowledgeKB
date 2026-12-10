@@ -1,3 +1,4 @@
+import { logCliRun, logStage } from "@workspace/integrations-anthropic-ai/log-context";
 import crypto from "crypto";
 import axios from "axios";
 import * as cheerio from "cheerio";
@@ -416,7 +417,7 @@ async function main() {
 
   // Step 6: Entity extraction
   console.log("\nStep 5: Extracting entities and relationships from PDFs...");
-  const extractionResults = await extractEntitiesFromDocuments(ingestedDocs);
+  const extractionResults = await logStage("graph.extract", () => extractEntitiesFromDocuments(ingestedDocs), { documents: ingestedDocs.length });
 
   // Step 7: Build knowledge graph
   console.log("\nStep 6: Building knowledge graph...");
@@ -467,7 +468,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((err) => {
+logCliRun("scripts.pdf-ingest", main).catch((err) => {
   console.error("PDF ingestion failed:", err);
   process.exit(1);
 });

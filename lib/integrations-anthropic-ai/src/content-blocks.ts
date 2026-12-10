@@ -4,6 +4,7 @@ import type {
   ImageBlockParam,
   MessageParam,
 } from "@anthropic-ai/sdk/resources/messages";
+import { createLoggedMessage } from "./observability.js";
 import { anthropic } from "./client.js";
 import { resolveModel } from "./models.js";
 import { runBackgroundClaudeCall } from "./background-queue.js";
@@ -53,8 +54,9 @@ export async function createVisionMessage(params: {
   model: string;
   maxTokens: number;
   contentBlocks: ContentBlockParam[];
+  operation?: string;
 }): Promise<VisionMessageResult> {
-  const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
+  const message = await runBackgroundClaudeCall(() => createLoggedMessage(params.operation ?? "ingestion.vision_ocr", () => anthropic, {
     model: resolveModel(params.model),
     max_tokens: params.maxTokens,
     messages: [

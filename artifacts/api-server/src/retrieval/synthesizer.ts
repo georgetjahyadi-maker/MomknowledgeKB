@@ -1,3 +1,4 @@
+import { createLoggedMessage, streamLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import { NO_MATCH_ANSWER } from "./answerability-helpers.js";
 import type { QuerySource, RetrievedChunk } from "./types.js";
 
@@ -90,7 +91,8 @@ function buildAnswerContext(
 const anthropicAdapter: AnswerModelAdapter = {
   async generate(input) {
     const { anthropic, resolveModel } = await getAnthropicIntegration();
-    const response = await anthropic.messages.create(
+    const response = await createLoggedMessage(
+      "kb.answer.generate", () => anthropic,
       {
         model: resolveModel(input.model),
         max_tokens: 600,
@@ -118,7 +120,8 @@ const anthropicAdapter: AnswerModelAdapter = {
 
   async *stream(input) {
     const { anthropic, resolveModel } = await getAnthropicIntegration();
-    const stream = await anthropic.messages.create(
+    const stream = streamLoggedMessage(
+      "kb.answer.stream", () => anthropic,
       {
         model: resolveModel(input.model),
         max_tokens: 600,

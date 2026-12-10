@@ -761,6 +761,9 @@ importers:
       '@workspace/kb-crawl-discovery':
         specifier: workspace:*
         version: link:../../lib/kb-crawl-discovery
+      '@workspace/integrations-anthropic-ai':
+        specifier: workspace:*
+        version: link:../../lib/integrations-anthropic-ai
       '@xenova/transformers':
         specifier: ^2.17.2
         version: 2.17.2(patch_hash=8bc21e212859d614d86ea6d0ef1d7ee3eecc462c24acb380f468dfabbcc4fea1)

@@ -1,3 +1,4 @@
+import { bindLogContext, logEvent } from "@workspace/integrations-anthropic-ai/log-context";
 // Shared by live chat and the external KB API. These are per-process bounds,
 // not an increase to the provider's request/token allowance.
 export const KB_MAX_REQUESTS = 100;
@@ -50,9 +51,12 @@ export class KbRequestQueue {
       return Promise.reject(new DOMException("Request cancelled", "AbortError"));
     }
     if (this.active + this.waiting.length >= this.capacity) {
+      logEvent("warn", "kb.queue.rejected", { reason: "capacity", active: this.active, queued: this.size });
       return Promise.reject(new KbCapacityError());
     }
 
+    const queuedAt = performance.now();
+    const wasQueued = this.active >= this.concurrency;
     return new Promise<T>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const cleanup = () => {
@@ -69,7 +73,8 @@ export class KbRequestQueue {
       const cancel = () =>
         removeWaiting(new DOMException("Request cancelled", "AbortError"));
       const entry: WaitingRequest = {
-        start: () => {
+        start: bindLogContext(() => {
+          if (wasQueued) logEvent("info", "kb.queue.started", { queueWaitMs: Math.round(performance.now() - queuedAt) });
           cleanup();
           this.active++;
           // A running task retains its slot until it actually stops, even if
@@ -84,15 +89,17 @@ export class KbRequestQueue {
               this.active--;
               this.waiting.shift()?.start();
             });
-        },
+        }),
       };
 
       if (this.active < this.concurrency) {
         entry.start();
       } else {
         this.waiting.push(entry);
+        logEvent("info", "kb.queue.waiting", { active: this.active, queued: this.size });
         signal?.addEventListener("abort", cancel, { once: true });
         timer = setTimeout(() => {
+          logEvent("warn", "kb.queue.rejected", { reason: "wait_timeout", queueWaitMs: Math.round(performance.now() - queuedAt) });
           removeWaiting(new KbCapacityError("The KB queue wait timed out. Please try again shortly."));
         }, this.waitMs);
         timer.unref();

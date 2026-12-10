@@ -1,3 +1,4 @@
+import { logEvent, safeError, safeSourceUrl } from "@workspace/integrations-anthropic-ai/log-context";
 import axios from "axios";
 import * as cheerio from "cheerio";
 import { assertSafeUrl } from "./ssrf-guard.js";
@@ -201,6 +202,7 @@ export async function scanUrl(
   onResource?: (resource: DiscoveredResource) => void,
   onInfo?: (message: string) => void,
 ): Promise<DiscoveredResource[]> {
+  const started = performance.now();
   const parsed = new URL(startUrl);
   const allowedHostname = parsed.hostname;
   const basePath = parsed.pathname === "/" ? undefined : parsed.pathname;
@@ -231,6 +233,7 @@ export async function scanUrl(
       onResource?.(resource);
     }
     onInfo?.(`Discovered ${entries.length} FAQ URLs from MOM's published sitemap, plus the landing page. Titles are inferred from URLs until ingestion. Review the list before ingesting; sitemap coverage is not a guarantee of every live FAQ. Answer pages are fetched directly as HTML when ingested.`);
+    logEvent("info", "crawl.discovery.finished", { sourceUrl: safeSourceUrl(startUrl), mode: "mom_faq", resources: resources.length, durationMs: Math.round(performance.now() - started) });
     return resources;
   }
 
@@ -264,8 +267,10 @@ export async function scanUrl(
           alreadyIngested: known.has(scopedSitemapUrl(entry.url, startUrl) ?? entry.url) });
       }
       onInfo?.(`Discovered ${resources.length} URLs from published sitemaps and starting-page links. Sitemap pages stay within the selected section; linked documents may be outside it. Titles are inferred until ingestion. Review before ingesting; this does not guarantee every live URL. ${discovery.warnings.join(" ")}`);
+      logEvent("info", "crawl.discovery.finished", { sourceUrl: safeSourceUrl(startUrl), mode: "sitemap", resources: resources.length, warnings: discovery.warnings.length, durationMs: Math.round(performance.now() - started) });
       return resources;
     }
+    logEvent("warn", "crawl.discovery.fallback", { sourceUrl: safeSourceUrl(startUrl), warnings: discovery.warnings.length, depth });
     onInfo?.(`No usable sitemap URLs were found for this section. Continuing with HTML link discovery to depth ${depth}; JavaScript-only links may be missed. ${discovery.warnings.join(" ")}`);
   }
 
@@ -335,11 +340,11 @@ export async function scanUrl(
         }
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`  [WARN] Failed to scan ${url}: ${msg}`);
+      logEvent("warn", "crawl.scan.page_failed", { sourceUrl: safeSourceUrl(url), depth: currentDepth, ...safeError(err) });
     }
   }
 
+  logEvent("info", "crawl.discovery.finished", { sourceUrl: safeSourceUrl(startUrl), mode: "html_links", resources: resources.length, visited: visited.size, durationMs: Math.round(performance.now() - started) });
   return resources;
 }
 
@@ -362,7 +367,7 @@ export async function crawlPage(url: string, allowedHostname: string, basePath?:
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    logger.warn({ url, crawlError: msg }, "Failed to crawl page");
+    logEvent("warn", "crawl.page.failed", { sourceUrl: safeSourceUrl(url), ...safeError(err) });
     onFailure?.(msg);
     return null;
   }
@@ -379,8 +384,7 @@ export async function downloadPdf(url: string): Promise<Buffer | null> {
     if (!response) return null;
     return Buffer.from(response.data as ArrayBuffer);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`  [WARN] Failed to download PDF ${url}: ${msg}`);
+    logEvent("warn", "crawl.pdf.download_failed", { sourceUrl: safeSourceUrl(url), ...safeError(err) });
     return null;
   }
 }

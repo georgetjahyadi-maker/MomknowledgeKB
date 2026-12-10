@@ -1,3 +1,4 @@
+import { logContext } from "@workspace/integrations-anthropic-ai/log-context";
 import { logger } from "./logger.js";
 import {
   KB_RETRY_AFTER_SECONDS,
@@ -121,8 +122,9 @@ function logWarn(
   payload: Record<string, unknown>,
   message: string,
 ): void {
-  if (typeof log?.warn === "function") log.warn(payload, message);
-  else logger.warn(payload, message);
+  const fields = { ...logContext(), ...payload };
+  if (typeof log?.warn === "function") log.warn(fields, message);
+  else logger.warn(fields, message);
 }
 
 export async function runWithAnthropicRetry<T>(

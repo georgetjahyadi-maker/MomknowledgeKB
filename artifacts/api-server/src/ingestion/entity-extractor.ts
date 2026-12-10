@@ -1,5 +1,6 @@
+import { logEvent, safeError, withLogContext } from "@workspace/integrations-anthropic-ai/log-context";
+import { createLoggedMessage } from "@workspace/integrations-anthropic-ai/observability";
 import { anthropic, resolveModel, runBackgroundClaudeCall } from "@workspace/integrations-anthropic-ai";
-import { logger } from "../lib/logger.js";
 import { isKbRateLimitError } from "../lib/kb-request-queue.js";
 import {
   extractSafeQuotaHeaders,
@@ -66,14 +67,16 @@ Rules:
 export async function extractEntities(content: string, docId: number): Promise<ExtractionResult> {
   const model = "claude-haiku-4-5";
   try {
-    const message = await runBackgroundClaudeCall(() => anthropic.messages.create({
-      model: resolveModel(model),
-      max_tokens: 2048,
-      system: SYSTEM_PROMPT,
-      messages: [
-        { role: "user", content: userPrompt(content) },
-      ],
-    }));
+    const message = await withLogContext({ documentId: docId }, () =>
+      runBackgroundClaudeCall(() => createLoggedMessage("ingestion.extract_entities", () => anthropic, {
+          model: resolveModel(model),
+          max_tokens: 2048,
+          system: SYSTEM_PROMPT,
+          messages: [
+            { role: "user", content: userPrompt(content) },
+          ],
+      })),
+    );
 
     const block = message.content[0];
     if (block.type !== "text") {
@@ -83,7 +86,7 @@ export async function extractEntities(content: string, docId: number): Promise<E
     const raw = block.text.trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      logger.warn({ docId, operation: "ingestion.extractEntities" }, "No JSON found in entity extraction output");
+      logEvent("warn", "ingestion.entity_extraction.invalid_output", { documentId: docId, reason: "missing_json" });
       return { entities: [], relationships: [] };
     }
 
@@ -104,16 +107,15 @@ export async function extractEntities(content: string, docId: number): Promise<E
     if (isKbRateLimitError(err)) {
       recordAnthropicCooldown(err.headers);
     }
-    logger.warn(
+    logEvent("warn", "ingestion.entity_extraction.failed",
       {
         docId,
         model,
         operation: "ingestion.extractEntities",
         ...(isKbRateLimitError(err)
           ? { status: 429, quotaHeaders: extractSafeQuotaHeaders(err.headers) }
-          : { err }),
+          : safeError(err)),
       },
-      "Entity extraction failed",
     );
     return { entities: [], relationships: [] };
   }
